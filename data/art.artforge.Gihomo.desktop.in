@@ -1,11 +1,21 @@
 [Desktop Entry]
 Name=Gihomo
+Name[zh_CN]=Gihomo
 GenericName=Proxy & Network Manager
+GenericName[zh_CN]=代理与网络管理器
 Comment=Modern GTK4 & Libadwaita Mihomo Proxy Client
+Comment[zh_CN]=现代原生 GTK4 & Libadwaita Mihomo 代理客户端
 Exec=gihomo
 Icon=art.artforge.Gihomo
 Terminal=false
 Type=Application
-Categories=Network;Utility;Settings;
+Categories=Network;
+Keywords=proxy;mihomo;clash;vpn;network;tun;代理;网络;
 StartupNotify=true
 X-Purism-FormFactor=Workstation;Mobile;
+Actions=StartMinimized;
+
+[Desktop Action StartMinimized]
+Name=Start Minimized
+Name[zh_CN]=最小化启动
+Exec=gihomo --minimized

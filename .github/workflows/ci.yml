@@ -32,7 +32,8 @@ jobs:
             libpolkit-gobject-1-dev \
             libcap2-bin \
             desktop-file-utils \
-            appstream
+            appstream \
+            shellcheck
 
       - name: Setup Rust Toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -54,6 +55,12 @@ jobs:
       - name: Run Workspace Unit Tests
         run: cargo test --workspace -- --nocapture
 
+      - name: Shell Script Check (shellcheck)
+        run: shellcheck scripts/*.sh data/gihomo-tun-helper
+
+      - name: Check Metadata & Version Consistency
+        run: ./scripts/check-metadata.sh
+
       - name: Validate GSettings Schema
         run: glib-compile-schemas --strict --dry-run data/
 
@@ -64,4 +71,4 @@ jobs:
           desktop-file-validate /tmp/art.artforge.Gihomo.desktop
 
       - name: Validate AppStream Metadata
-        run: appstreamcli validate --no-net data/art.artforge.Gihomo.metainfo.xml.in
+        run: appstreamcli validate --no-net --strict --pedantic data/art.artforge.Gihomo.metainfo.xml.in
