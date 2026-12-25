@@ -141,11 +141,18 @@ impl MainWindow {
         let win: Self = glib::Object::builder().property("application", app).build();
 
         win.connect_close_request(|w| {
-            if crate::i18n::close_to_tray_config() {
+            let close_to_tray = crate::i18n::close_to_tray_config();
+            let tray_available = crate::tray::is_tray_available();
+            if crate::tray::should_hide_on_close(close_to_tray, tray_available) {
                 w.set_visible(false);
                 crate::trim_memory();
                 glib::Propagation::Stop
             } else {
+                if close_to_tray && !tray_available {
+                    info!(
+                        "No StatusNotifierItem tray host detected; quitting instead of hiding window"
+                    );
+                }
                 if let Some(app) = gio::Application::default() {
                     app.quit();
                 }
