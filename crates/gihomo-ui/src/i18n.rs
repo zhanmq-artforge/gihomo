@@ -2,11 +2,22 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::path::PathBuf;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, LazyLock, RwLock};
 
+use gio::prelude::SettingsExt;
 use serde::{Deserialize, Serialize};
 use tracing::{debug, info};
+
+pub const DEFAULT_MIXED_PORT: u16 = 7890;
+pub const DEFAULT_CONTROLLER_PORT: u16 = 9090;
+pub const GSETTINGS_SCHEMA_ID: &str = "art.artforge.Gihomo";
+const DEFAULT_WINDOW_WIDTH: i32 = 1020;
+const DEFAULT_WINDOW_HEIGHT: i32 = 700;
+
+static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum Language {
@@ -94,6 +105,14 @@ fn default_zero_u32() -> u32 {
     0
 }
 
+fn default_mixed_port() -> u16 {
+    DEFAULT_MIXED_PORT
+}
+
+fn default_controller_port() -> u16 {
+    DEFAULT_CONTROLLER_PORT
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
     #[serde(default)]
@@ -114,6 +133,12 @@ pub struct AppConfig {
     pub auto_update_interval_minutes: u32,
     #[serde(default)]
     pub log_retention: gihomo_core::LogRetention,
+    #[serde(default = "default_mixed_port")]
+    pub mixed_port: u16,
+    #[serde(default = "default_controller_port")]
+    pub controller_port: u16,
+    #[serde(default)]
+    pub custom_kernel_path: String,
 }
 
 enum ConfigWrite {
@@ -153,15 +178,91 @@ impl Default for AppConfig {
             last_tun_enabled: false,
             auto_update_interval_minutes: 0,
             log_retention: gihomo_core::LogRetention::OneDay,
+            mixed_port: DEFAULT_MIXED_PORT,
+            controller_port: DEFAULT_CONTROLLER_PORT,
+            custom_kernel_path: String::new(),
         }
     }
 }
 
 fn config_path() -> PathBuf {
     let mut path = glib::user_config_dir();
-    path.push("art.artforge.Gihomo");
+    path.push(GSETTINGS_SCHEMA_ID);
     path.push("config.json");
     path
+}
+
+fn lookup_gsettings() -> Option<gio::Settings> {
+    let source = gio::SettingsSchemaSource::default()?;
+    source.lookup(GSETTINGS_SCHEMA_ID, true)?;
+    Some(gio::Settings::new(GSETTINGS_SCHEMA_ID))
+}
+
+/// Loads persisted window geometry `(width, height, is_maximized)` from GSettings,
+/// falling back gracefully to schema defaults when the schema is not installed.
+pub fn load_window_state() -> (i32, i32, bool) {
+    let Some(settings) = lookup_gsettings() else {
+        return (DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT, false);
+    };
+    let width = settings.int("window-width").max(360);
+    let height = settings.int("window-height").max(240);
+    let maximized = settings.boolean("is-maximized");
+    (width, height, maximized)
+}
+
+/// Saves window geometry to GSettings when the schema is installed.
+/// Dimensions are only updated while unmaximized so unmaximizing restores the prior size.
+pub fn save_window_state(width: i32, height: i32, maximized: bool) {
+    let Some(settings) = lookup_gsettings() else {
+        return;
+    };
+    if !maximized && width > 0 {
+        let _ = settings.set_int("window-width", width);
+    }
+    if !maximized && height > 0 {
+        let _ = settings.set_int("window-height", height);
+    }
+    let _ = settings.set_boolean("is-maximized", maximized);
+}
+
+fn atomic_write_file(path: &Path, content: &[u8]) -> std::io::Result<()> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent)?;
+
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("config.json");
+    let seq = TEMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let pid = std::process::id();
+    let tmp_path = parent.join(format!(".{file_name}.{pid}.{seq}.tmp"));
+
+    let write_result = (|| -> std::io::Result<()> {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp_path)?;
+        file.write_all(content)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&tmp_path, path)?;
+        Ok(())
+    })();
+
+    if write_result.is_err() {
+        let _ = fs::remove_file(&tmp_path);
+    }
+
+    write_result
+}
+
+fn write_config_to_path(path: &Path, config: &AppConfig) -> std::io::Result<()> {
+    let content = serde_json::to_string_pretty(config)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
+    atomic_write_file(path, content.as_bytes())
 }
 
 pub fn load_config() -> AppConfig {
@@ -191,19 +292,8 @@ pub fn save_config(config: &AppConfig) {
 
 fn write_config_file(config: &AppConfig) {
     let path = config_path();
-    if let Some(parent) = path.parent() {
-        if let Err(error) = fs::create_dir_all(parent) {
-            tracing::error!("Failed to create config directory: {}", error);
-            return;
-        }
-    }
-    match serde_json::to_string_pretty(config) {
-        Ok(content) => {
-            if let Err(error) = fs::write(path, content) {
-                tracing::error!("Failed to save preferences: {}", error);
-            }
-        }
-        Err(error) => tracing::error!("Failed to serialize preferences: {}", error),
+    if let Err(error) = write_config_to_path(&path, config) {
+        tracing::error!("Failed to save preferences atomically: {}", error);
     }
 }
 
@@ -1154,9 +1244,12 @@ pub fn current_log_retention() -> gihomo_core::LogRetention {
 }
 
 pub fn set_log_retention(retention: gihomo_core::LogRetention) {
-    let mut mgr = write_i18n();
-    mgr.config.log_retention = retention;
-    save_config(&mgr.config);
+    let config = {
+        let mut mgr = write_i18n();
+        mgr.config.log_retention = retention;
+        mgr.config.clone()
+    };
+    save_config(&config);
     info!(new_retention = ?retention, "Log retention preference updated");
 }
 
@@ -1169,11 +1262,15 @@ pub fn language_change_receiver() -> tokio::sync::broadcast::Receiver<()> {
 }
 
 pub fn set_language(lang: Language) {
-    let mut mgr = write_i18n();
-    mgr.config.language = lang;
-    mgr.active_language = lang.resolved();
-    save_config(&mgr.config);
-    info!(new_language = ?lang, resolved = ?mgr.active_language, "Language preference updated");
+    let resolved = lang.resolved();
+    let config = {
+        let mut mgr = write_i18n();
+        mgr.config.language = lang;
+        mgr.active_language = resolved;
+        mgr.config.clone()
+    };
+    save_config(&config);
+    info!(new_language = ?lang, resolved = ?resolved, "Language preference updated");
 
     let _ = LANGUAGE_CHANNEL.send(());
 }
@@ -1281,9 +1378,12 @@ pub fn localize_notification_for_lang(msg: &str, lang: ResolvedLanguage) -> Stri
 }
 
 pub fn set_theme(theme: ThemeMode) {
-    let mut mgr = write_i18n();
-    mgr.config.theme = theme;
-    save_config(&mgr.config);
+    let config = {
+        let mut mgr = write_i18n();
+        mgr.config.theme = theme;
+        mgr.config.clone()
+    };
+    save_config(&config);
     apply_theme(theme);
     info!(new_theme = ?theme, "Theme preference updated");
 }
@@ -1297,9 +1397,12 @@ pub fn last_proxy_enabled_config() -> bool {
 }
 
 pub fn set_close_to_tray(enabled: bool) {
-    let mut mgr = write_i18n();
-    mgr.config.close_to_tray = enabled;
-    save_config(&mgr.config);
+    let config = {
+        let mut mgr = write_i18n();
+        mgr.config.close_to_tray = enabled;
+        mgr.config.clone()
+    };
+    save_config(&config);
     info!(close_to_tray = enabled, "Close to tray preference updated");
 }
 
@@ -1308,9 +1411,12 @@ pub fn auto_start_kernel_config() -> bool {
 }
 
 pub fn set_auto_start_kernel(enabled: bool) {
-    let mut mgr = write_i18n();
-    mgr.config.auto_start_kernel = enabled;
-    save_config(&mgr.config);
+    let config = {
+        let mut mgr = write_i18n();
+        mgr.config.auto_start_kernel = enabled;
+        mgr.config.clone()
+    };
+    save_config(&config);
     info!(
         auto_start_kernel = enabled,
         "Auto start kernel preference updated"
@@ -1322,9 +1428,12 @@ pub fn auto_restore_proxy_config() -> bool {
 }
 
 pub fn set_auto_restore_proxy(enabled: bool) {
-    let mut mgr = write_i18n();
-    mgr.config.auto_restore_proxy = enabled;
-    save_config(&mgr.config);
+    let config = {
+        let mut mgr = write_i18n();
+        mgr.config.auto_restore_proxy = enabled;
+        mgr.config.clone()
+    };
+    save_config(&config);
     info!(
         auto_restore_proxy = enabled,
         "Auto restore proxy preference updated"
@@ -1336,10 +1445,17 @@ pub fn auto_update_interval_minutes_config() -> u32 {
 }
 
 pub fn set_auto_update_interval_minutes(minutes: u32) {
-    let mut mgr = write_i18n();
-    if mgr.config.auto_update_interval_minutes != minutes {
-        mgr.config.auto_update_interval_minutes = minutes;
-        save_config(&mgr.config);
+    let updated = {
+        let mut mgr = write_i18n();
+        if mgr.config.auto_update_interval_minutes != minutes {
+            mgr.config.auto_update_interval_minutes = minutes;
+            Some(mgr.config.clone())
+        } else {
+            None
+        }
+    };
+    if let Some(config) = updated {
+        save_config(&config);
         info!(
             auto_update_interval_minutes = minutes,
             "Auto update interval preference updated"
@@ -1347,13 +1463,65 @@ pub fn set_auto_update_interval_minutes(minutes: u32) {
     }
 }
 
-pub fn update_last_proxy_state(proxy_enabled: bool, tun_enabled: Option<bool>) {
-    let mut mgr = write_i18n();
-    mgr.config.last_proxy_enabled = proxy_enabled;
-    if let Some(tun) = tun_enabled {
-        mgr.config.last_tun_enabled = tun;
+pub fn mixed_port_config() -> u16 {
+    read_i18n().config.mixed_port
+}
+
+pub fn controller_port_config() -> u16 {
+    read_i18n().config.controller_port
+}
+
+pub fn set_ports(mixed_port: u16, controller_port: u16) {
+    let updated = {
+        let mut mgr = write_i18n();
+        if mgr.config.mixed_port != mixed_port || mgr.config.controller_port != controller_port {
+            mgr.config.mixed_port = mixed_port;
+            mgr.config.controller_port = controller_port;
+            Some(mgr.config.clone())
+        } else {
+            None
+        }
+    };
+    if let Some(config) = updated {
+        save_config(&config);
+        info!(mixed_port, controller_port, "Port preferences updated");
     }
-    save_config(&mgr.config);
+}
+
+pub fn custom_kernel_path_config() -> String {
+    read_i18n().config.custom_kernel_path.clone()
+}
+
+pub fn set_custom_kernel_path(path: String) {
+    let trimmed = path.trim().to_string();
+    let updated = {
+        let mut mgr = write_i18n();
+        if mgr.config.custom_kernel_path != trimmed {
+            mgr.config.custom_kernel_path = trimmed.clone();
+            Some(mgr.config.clone())
+        } else {
+            None
+        }
+    };
+    if let Some(config) = updated {
+        save_config(&config);
+        info!(
+            custom_kernel_path = %trimmed,
+            "Custom kernel path preference updated"
+        );
+    }
+}
+
+pub fn update_last_proxy_state(proxy_enabled: bool, tun_enabled: Option<bool>) {
+    let config = {
+        let mut mgr = write_i18n();
+        mgr.config.last_proxy_enabled = proxy_enabled;
+        if let Some(tun) = tun_enabled {
+            mgr.config.last_tun_enabled = tun;
+        }
+        mgr.config.clone()
+    };
+    save_config(&config);
 }
 
 pub fn apply_theme(theme: ThemeMode) {
@@ -1429,6 +1597,9 @@ mod tests {
             last_tun_enabled: false,
             auto_update_interval_minutes: 60,
             log_retention: gihomo_core::LogRetention::ThreeDays,
+            mixed_port: 17890,
+            controller_port: 19090,
+            custom_kernel_path: "/opt/mihomo/mihomo".to_string(),
         };
         let serialized = serde_json::to_string(&config).unwrap();
         let deserialized: AppConfig = serde_json::from_str(&serialized).unwrap();
@@ -1444,6 +1615,92 @@ mod tests {
             deserialized.log_retention,
             gihomo_core::LogRetention::ThreeDays
         );
+        assert_eq!(deserialized.mixed_port, 17890);
+        assert_eq!(deserialized.controller_port, 19090);
+        assert_eq!(deserialized.custom_kernel_path, "/opt/mihomo/mihomo");
+    }
+
+    #[test]
+    fn test_app_config_backwards_compat_defaults() {
+        let legacy_json = r#"{"language":"EnUs","theme":"Light"}"#;
+        let deserialized: AppConfig = serde_json::from_str(legacy_json).unwrap();
+        assert_eq!(deserialized.language, Language::EnUs);
+        assert_eq!(deserialized.theme, ThemeMode::Light);
+        assert_eq!(deserialized.mixed_port, DEFAULT_MIXED_PORT);
+        assert_eq!(deserialized.controller_port, DEFAULT_CONTROLLER_PORT);
+        assert_eq!(deserialized.custom_kernel_path, "");
+        assert!(deserialized.close_to_tray);
+        assert!(deserialized.auto_start_kernel);
+    }
+
+    #[test]
+    fn test_atomic_config_write_round_trip() {
+        let dir = std::env::temp_dir().join(format!(
+            "gihomo-i18n-config-test-{}-{}",
+            std::process::id(),
+            TEMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        let path = dir.join("config.json");
+
+        let mut cfg = AppConfig::default();
+        write_config_to_path(&path, &cfg).expect("initial config write should succeed");
+
+        cfg.theme = ThemeMode::Dark;
+        cfg.mixed_port = 17890;
+        cfg.controller_port = 19090;
+        cfg.custom_kernel_path = "/usr/local/bin/mihomo".to_string();
+        write_config_to_path(&path, &cfg).expect("overwrite config write should succeed");
+
+        let raw = fs::read_to_string(&path).expect("config should be readable");
+        let loaded: AppConfig = serde_json::from_str(&raw).expect("config should parse");
+        assert_eq!(loaded.theme, ThemeMode::Dark);
+        assert_eq!(loaded.mixed_port, 17890);
+        assert_eq!(loaded.controller_port, 19090);
+        assert_eq!(loaded.custom_kernel_path, "/usr/local/bin/mihomo");
+
+        let entries: Vec<String> = fs::read_dir(&dir)
+            .expect("dir should be readable")
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(entries, vec!["config.json".to_string()]);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_gschema_xml_aligned_with_window_state() {
+        let schema_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../data/art.artforge.Gihomo.gschema.xml");
+        let xml = fs::read_to_string(&schema_path).expect("gschema.xml should exist");
+        assert!(xml.contains(&format!("id=\"{GSETTINGS_SCHEMA_ID}\"")));
+        assert!(xml.contains("name=\"window-width\""));
+        assert!(xml.contains(&format!("<default>{DEFAULT_WINDOW_WIDTH}</default>")));
+        assert!(xml.contains("name=\"window-height\""));
+        assert!(xml.contains(&format!("<default>{DEFAULT_WINDOW_HEIGHT}</default>")));
+        assert!(xml.contains("name=\"is-maximized\""));
+        // Duplicate keys moved to config.json / controller.secret must stay removed.
+        for removed in [
+            "controller-api",
+            "controller-secret",
+            "mixed-port",
+            "kernel-path",
+            "auto-update-subscriptions",
+            "update-interval-hours",
+        ] {
+            assert!(
+                !xml.contains(&format!("name=\"{removed}\"")),
+                "gschema.xml must not contain duplicate key {removed}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_window_state_helpers_safe_without_installed_schema() {
+        let (width, height, _maximized) = load_window_state();
+        assert!(width >= 360);
+        assert!(height >= 240);
+        save_window_state(width, height, false);
     }
 
     #[test]

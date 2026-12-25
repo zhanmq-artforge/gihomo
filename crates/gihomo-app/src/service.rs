@@ -22,12 +22,43 @@ use crate::error::AppError;
 use crate::event::AppEvent;
 
 #[derive(Clone)]
-pub struct AppService {
-    storage: StorageManager,
-    api: MihomoApiClient,
-    proxy: Arc<SystemProxyManager>,
+struct RuntimeConfig {
     mixed_port: u16,
     controller_port: u16,
+    custom_kernel_path: Option<PathBuf>,
+    api: MihomoApiClient,
+}
+
+fn normalize_custom_kernel_path(path: Option<PathBuf>) -> Option<PathBuf> {
+    path.and_then(|p| {
+        let s = p.to_string_lossy();
+        let trimmed = s.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(PathBuf::from(trimmed))
+        }
+    })
+}
+
+fn validate_ports(mixed_port: u16, controller_port: u16) -> Result<(), AppError> {
+    if mixed_port == 0 {
+        return Err("混合端口必须在 1-65535 之间".into());
+    }
+    if controller_port == 0 {
+        return Err("外部控制器端口必须在 1-65535 之间".into());
+    }
+    if mixed_port == controller_port {
+        return Err("混合端口与外部控制器端口不能相同".into());
+    }
+    Ok(())
+}
+
+#[derive(Clone)]
+pub struct AppService {
+    storage: StorageManager,
+    runtime: Arc<std::sync::RwLock<RuntimeConfig>>,
+    proxy: Arc<SystemProxyManager>,
     secret: String,
     event_tx: tokio::sync::broadcast::Sender<AppEvent>,
     tun_enabled: Arc<AtomicBool>,
@@ -43,6 +74,14 @@ pub struct SubscriptionUpdateSummary {
 
 impl AppService {
     pub async fn new(mixed_port: u16, controller_port: u16) -> Result<Self, AppError> {
+        Self::new_with_kernel_path(mixed_port, controller_port, None).await
+    }
+
+    pub async fn new_with_kernel_path(
+        mixed_port: u16,
+        controller_port: u16,
+        custom_kernel_path: Option<PathBuf>,
+    ) -> Result<Self, AppError> {
         let storage = StorageManager::new();
         storage.init_environment().await?;
         let secret = storage.load_or_create_controller_secret().await?;
@@ -53,15 +92,152 @@ impl AppService {
 
         Ok(Self {
             storage,
-            api,
+            runtime: Arc::new(std::sync::RwLock::new(RuntimeConfig {
+                mixed_port,
+                controller_port,
+                custom_kernel_path: normalize_custom_kernel_path(custom_kernel_path),
+                api,
+            })),
             proxy,
-            mixed_port,
-            controller_port,
             secret,
             event_tx,
             tun_enabled: Arc::new(AtomicBool::new(false)),
             active_sub_id: Arc::new(RwLock::new(None)),
         })
+    }
+
+    fn runtime_config(&self) -> RuntimeConfig {
+        self.runtime
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    fn api_client(&self) -> MihomoApiClient {
+        self.runtime_config().api
+    }
+
+    pub fn mixed_port(&self) -> u16 {
+        self.runtime
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .mixed_port
+    }
+
+    pub fn controller_port(&self) -> u16 {
+        self.runtime
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .controller_port
+    }
+
+    pub fn custom_kernel_path(&self) -> Option<PathBuf> {
+        self.runtime
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .custom_kernel_path
+            .clone()
+    }
+
+    pub fn set_custom_kernel_path(&self, path: Option<PathBuf>) {
+        let normalized = normalize_custom_kernel_path(path);
+        let mut guard = self
+            .runtime
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.custom_kernel_path = normalized;
+    }
+
+    /// Updates mixed and external controller ports, re-synthesizes the active config,
+    /// refreshes the system proxy port if enabled, and restarts the kernel if it was running.
+    pub async fn set_ports(&self, mixed_port: u16, controller_port: u16) -> Result<(), AppError> {
+        validate_ports(mixed_port, controller_port)?;
+
+        let (old_mixed, old_controller, custom_kernel_path) = {
+            let mut guard = self
+                .runtime
+                .write()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let old = (
+                guard.mixed_port,
+                guard.controller_port,
+                guard.custom_kernel_path.clone(),
+            );
+            guard.mixed_port = mixed_port;
+            guard.controller_port = controller_port;
+            if old.1 != controller_port {
+                let api_url = format!("http://127.0.0.1:{}", controller_port);
+                guard.api = MihomoApiClient::new(api_url, &self.secret);
+            }
+            old
+        };
+
+        if old_mixed == mixed_port && old_controller == controller_port {
+            return Ok(());
+        }
+
+        // Check whether the kernel was running on the previous controller port before restarting.
+        let was_running = KernelManager::check_status(
+            &self.storage,
+            old_controller,
+            &self.secret,
+            custom_kernel_path.as_deref(),
+        )
+        .await
+        .unwrap_or(KernelStatus::Stopped)
+            == KernelStatus::Running;
+
+        // Rewrite active config with the updated ports.
+        let tun_enabled = self.tun_enabled.load(Ordering::SeqCst);
+        let base_yaml =
+            generate_base_config(mixed_port, controller_port, &self.secret, tun_enabled);
+        let active_id = self.active_sub_id.read().await.clone();
+        let next_yaml = if let Some(id) = active_id {
+            if let Ok(sub_content) = self.storage.read_subscription_content(&id).await {
+                merge_subscription_config(
+                    &base_yaml,
+                    &sub_content,
+                    tun_enabled,
+                    mixed_port,
+                    controller_port,
+                    &self.secret,
+                )
+                .unwrap_or(base_yaml)
+            } else {
+                base_yaml
+            }
+        } else {
+            base_yaml
+        };
+        self.storage
+            .write_active_config(&next_yaml)
+            .await
+            .map_err(|e| format!("写入活动配置失败: {}", e))?;
+
+        if old_mixed != mixed_port && self.proxy.is_enabled() {
+            if let Err(e) = self.proxy.enable("127.0.0.1", mixed_port) {
+                warn!(
+                    "Failed to update system proxy to port {}: {}",
+                    mixed_port, e
+                );
+            }
+        }
+
+        if was_running {
+            KernelManager::restart(
+                &self.storage,
+                mixed_port,
+                controller_port,
+                &self.secret,
+                custom_kernel_path.as_deref(),
+            )
+            .await
+            .map_err(|e| format!("重启内核失败: {}", e))?;
+            self.emit_event(AppEvent::KernelStatusChanged(KernelStatus::Running));
+            let _ = self.fetch_proxies().await;
+        }
+
+        Ok(())
     }
 
     pub fn event_receiver(&self) -> tokio::sync::broadcast::Receiver<AppEvent> {
@@ -123,7 +299,8 @@ impl AppService {
     }
 
     pub fn find_kernel_binary(&self) -> Option<PathBuf> {
-        KernelManager::find_kernel_binary(&self.storage)
+        let custom = self.custom_kernel_path();
+        KernelManager::find_kernel_binary(&self.storage, custom.as_deref())
     }
 
     pub async fn check_tun_capabilities(&self) -> bool {
@@ -190,9 +367,14 @@ impl AppService {
         tokio::spawn({
             let this = this.clone();
             async move {
-                if let Ok(status) =
-                    KernelManager::check_status(&this.storage, this.controller_port, &this.secret)
-                        .await
+                let cfg = this.runtime_config();
+                if let Ok(status) = KernelManager::check_status(
+                    &this.storage,
+                    cfg.controller_port,
+                    &this.secret,
+                    cfg.custom_kernel_path.as_deref(),
+                )
+                .await
                 {
                     this.emit_event(AppEvent::KernelStatusChanged(status));
                 }
@@ -219,8 +401,9 @@ impl AppService {
             });
 
             loop {
+                let cfg = this.runtime_config();
                 debug!("Connecting to Mihomo WebSocket traffic stream...");
-                let stream_res = this.api.stream_traffic(traffic_tx.clone()).await;
+                let stream_res = cfg.api.stream_traffic(traffic_tx.clone()).await;
 
                 if let Err(e) = stream_res {
                     debug!("WebSocket traffic stream disconnected: {}", e);
@@ -230,8 +413,14 @@ impl AppService {
 
                 // When stream disconnects (e.g. during config reload or sleep), check actual kernel status
                 // Only broadcast non-running status if the process has genuinely terminated
-                match KernelManager::check_status(&this.storage, this.controller_port, &this.secret)
-                    .await
+                let cfg = this.runtime_config();
+                match KernelManager::check_status(
+                    &this.storage,
+                    cfg.controller_port,
+                    &this.secret,
+                    cfg.custom_kernel_path.as_deref(),
+                )
+                .await
                 {
                     Ok(status) => {
                         if status != KernelStatus::Running {
@@ -254,7 +443,7 @@ impl AppService {
             let mut interval = tokio::time::interval(Duration::from_secs(10));
             loop {
                 interval.tick().await;
-                if let Ok(configs) = this_tun.api.configs().await {
+                if let Ok(configs) = this_tun.api_client().configs().await {
                     if let Some(tun_obj) = configs.get("tun") {
                         if let Some(enable) = tun_obj.get("enable").and_then(|e| e.as_bool()) {
                             let prev = this_tun.tun_enabled.swap(enable, Ordering::SeqCst);
@@ -444,14 +633,15 @@ impl AppService {
                 *guard = None;
                 self.emit_event(AppEvent::ActiveSubscriptionChanged(None));
                 let tun_enabled = self.tun_enabled.load(Ordering::SeqCst);
+                let cfg = self.runtime_config();
                 let base_yaml = generate_base_config(
-                    self.mixed_port,
-                    self.controller_port,
+                    cfg.mixed_port,
+                    cfg.controller_port,
                     &self.secret,
                     tun_enabled,
                 );
                 if let Ok(config_path) = self.storage.write_active_config(&base_yaml).await {
-                    let _ = self
+                    let _ = cfg
                         .api
                         .reload_config(&config_path.to_string_lossy(), true)
                         .await;
@@ -740,9 +930,10 @@ impl AppService {
             .map_err(|e| format!("读取订阅配置失败: {}", e))?;
 
         let tun_enabled = self.tun_enabled.load(Ordering::SeqCst);
+        let cfg = self.runtime_config();
         let base_yaml = generate_base_config(
-            self.mixed_port,
-            self.controller_port,
+            cfg.mixed_port,
+            cfg.controller_port,
             &self.secret,
             tun_enabled,
         );
@@ -751,8 +942,8 @@ impl AppService {
             &base_yaml,
             &sub_content,
             tun_enabled,
-            self.mixed_port,
-            self.controller_port,
+            cfg.mixed_port,
+            cfg.controller_port,
             &self.secret,
         )
         .map_err(|e| format!("配置合成失败: {}", e))?;
@@ -786,18 +977,28 @@ impl AppService {
         }
 
         // Trigger Mihomo reload if running
-        let kernel_status =
-            KernelManager::check_status(&self.storage, self.controller_port, &self.secret)
-                .await
-                .unwrap_or(KernelStatus::Stopped);
+        let kernel_status = KernelManager::check_status(
+            &self.storage,
+            cfg.controller_port,
+            &self.secret,
+            cfg.custom_kernel_path.as_deref(),
+        )
+        .await
+        .unwrap_or(KernelStatus::Stopped);
 
         if kernel_status == KernelStatus::Running {
             let config_path = self.storage.active_config_path();
             let config_path_str = config_path.to_str().unwrap_or("config.yaml");
-            if let Err(e) = self.api.reload_config(config_path_str, true).await {
+            if let Err(e) = cfg.api.reload_config(config_path_str, true).await {
                 warn!("Mihomo API reload failed: {}, falling back to restart", e);
-                let _ =
-                    KernelManager::restart(&self.storage, self.controller_port, &self.secret).await;
+                let _ = KernelManager::restart(
+                    &self.storage,
+                    cfg.mixed_port,
+                    cfg.controller_port,
+                    &self.secret,
+                    cfg.custom_kernel_path.as_deref(),
+                )
+                .await;
             }
             let _ = self.fetch_proxies().await;
             self.emit_event(AppEvent::KernelStatusChanged(KernelStatus::Running));
@@ -820,8 +1021,9 @@ impl AppService {
     pub fn toggle_proxy(&self, enable: bool) -> Result<(), AppError> {
         info!("Toggling system proxy: {}", enable);
         if enable {
+            let mixed_port = self.mixed_port();
             self.proxy
-                .enable("127.0.0.1", self.mixed_port)
+                .enable("127.0.0.1", mixed_port)
                 .map_err(|e| format!("启用系统代理失败: {}", e))?;
         } else {
             self.proxy
@@ -835,23 +1037,20 @@ impl AppService {
     pub async fn set_tun(&self, enable: bool) -> Result<(), AppError> {
         info!("Hot toggling TUN mode: {}", enable);
         self.tun_enabled.store(enable, Ordering::SeqCst);
+        let cfg = self.runtime_config();
 
         // Update active configuration on disk if active subscription exists
         let active_id = self.active_sub_id.read().await.clone();
         if let Some(id) = active_id {
             if let Ok(sub_content) = self.storage.read_subscription_content(&id).await {
-                let base_yaml = generate_base_config(
-                    self.mixed_port,
-                    self.controller_port,
-                    &self.secret,
-                    enable,
-                );
+                let base_yaml =
+                    generate_base_config(cfg.mixed_port, cfg.controller_port, &self.secret, enable);
                 if let Ok(merged_yaml) = merge_subscription_config(
                     &base_yaml,
                     &sub_content,
                     enable,
-                    self.mixed_port,
-                    self.controller_port,
+                    cfg.mixed_port,
+                    cfg.controller_port,
                     &self.secret,
                 ) {
                     let _ = self.storage.write_active_config(&merged_yaml).await;
@@ -860,10 +1059,14 @@ impl AppService {
         }
 
         // Hot patch running Mihomo instance via REST API
-        let kernel_status =
-            KernelManager::check_status(&self.storage, self.controller_port, &self.secret)
-                .await
-                .unwrap_or(KernelStatus::Stopped);
+        let kernel_status = KernelManager::check_status(
+            &self.storage,
+            cfg.controller_port,
+            &self.secret,
+            cfg.custom_kernel_path.as_deref(),
+        )
+        .await
+        .unwrap_or(KernelStatus::Stopped);
 
         if kernel_status == KernelStatus::Running {
             let mut patch = serde_json::Map::new();
@@ -871,7 +1074,7 @@ impl AppService {
             tun_map.insert("enable".to_string(), serde_json::Value::Bool(enable));
             patch.insert("tun".to_string(), serde_json::Value::Object(tun_map));
 
-            self.api
+            cfg.api
                 .patch_configs(serde_json::Value::Object(patch))
                 .await
                 .map_err(|e| format!("热修改 TUN 模式失败: {}", e))?;
@@ -888,25 +1091,43 @@ impl AppService {
 
     /// Check current native Mihomo kernel status directly
     pub async fn check_kernel_status(&self) -> Result<KernelStatus, AppError> {
-        KernelManager::check_status(&self.storage, self.controller_port, &self.secret)
-            .await
-            .map_err(|e| AppError::from(e.to_string()))
+        let cfg = self.runtime_config();
+        KernelManager::check_status(
+            &self.storage,
+            cfg.controller_port,
+            &self.secret,
+            cfg.custom_kernel_path.as_deref(),
+        )
+        .await
+        .map_err(|e| AppError::from(e.to_string()))
     }
 
     /// Start native Mihomo kernel
     pub async fn start_kernel(&self) -> Result<(), AppError> {
-        let status = KernelManager::check_status(&self.storage, self.controller_port, &self.secret)
-            .await
-            .unwrap_or(KernelStatus::Stopped);
+        let cfg = self.runtime_config();
+        let status = KernelManager::check_status(
+            &self.storage,
+            cfg.controller_port,
+            &self.secret,
+            cfg.custom_kernel_path.as_deref(),
+        )
+        .await
+        .unwrap_or(KernelStatus::Stopped);
         if status == KernelStatus::Running {
             info!("Mihomo kernel is already running, skipping start");
             self.emit_event(AppEvent::KernelStatusChanged(KernelStatus::Running));
             let _ = self.fetch_proxies().await;
             return Ok(());
         }
-        KernelManager::start(&self.storage, self.controller_port, &self.secret)
-            .await
-            .map_err(|e| format!("启动内核失败: {}", e))?;
+        KernelManager::start(
+            &self.storage,
+            cfg.mixed_port,
+            cfg.controller_port,
+            &self.secret,
+            cfg.custom_kernel_path.as_deref(),
+        )
+        .await
+        .map_err(|e| format!("启动内核失败: {}", e))?;
         self.emit_event(AppEvent::Notification("Mihomo 内核已启动".to_string()));
         self.emit_event(AppEvent::KernelStatusChanged(KernelStatus::Running));
         let _ = self.fetch_proxies().await;
@@ -915,9 +1136,16 @@ impl AppService {
 
     /// Restart native Mihomo kernel
     pub async fn restart_kernel(&self) -> Result<(), AppError> {
-        KernelManager::restart(&self.storage, self.controller_port, &self.secret)
-            .await
-            .map_err(|e| format!("重启内核失败: {}", e))?;
+        let cfg = self.runtime_config();
+        KernelManager::restart(
+            &self.storage,
+            cfg.mixed_port,
+            cfg.controller_port,
+            &self.secret,
+            cfg.custom_kernel_path.as_deref(),
+        )
+        .await
+        .map_err(|e| format!("重启内核失败: {}", e))?;
         self.emit_event(AppEvent::Notification("Mihomo 内核已重启".to_string()));
         self.emit_event(AppEvent::KernelStatusChanged(KernelStatus::Running));
         let _ = self.fetch_proxies().await;
@@ -950,7 +1178,7 @@ impl AppService {
     /// Fetch current proxy groups from Mihomo
     pub async fn fetch_proxies(&self) -> Result<Vec<ProxyGroup>, AppError> {
         let groups = self
-            .api
+            .api_client()
             .proxy_groups()
             .await
             .map_err(|e| format!("获取节点列表失败: {}", e))?;
@@ -961,7 +1189,7 @@ impl AppService {
     /// Select a proxy node inside a group
     pub async fn select_proxy_node(&self, group: &str, node: &str) -> Result<(), AppError> {
         info!("Selecting node [{}] in group [{}]", node, group);
-        self.api
+        self.api_client()
             .select_proxy(group, node)
             .await
             .map_err(|e| format!("切换节点失败: {}", e))?;
@@ -980,7 +1208,7 @@ impl AppService {
     pub async fn test_group_delay(&self, group: &str) -> Result<(), AppError> {
         info!("Testing delay for group [{}]", group);
 
-        self.api
+        self.api_client()
             .test_group_delay(group, "http://www.gstatic.com/generate_204", 2500)
             .await
             .map_err(|e| format!("测速失败: {}", e))?;
@@ -1011,9 +1239,9 @@ impl AppService {
             total_unique_nodes
         )));
 
+        let api = self.api_client();
         for group in &groups_to_test {
-            if let Err(e) = self
-                .api
+            if let Err(e) = api
                 .test_group_delay(group, "http://www.gstatic.com/generate_204", 2500)
                 .await
             {
@@ -1033,7 +1261,7 @@ impl AppService {
     /// Change proxy mode (rule / global / direct)
     pub async fn set_proxy_mode(&self, mode: &str) -> Result<(), AppError> {
         info!("Setting proxy mode to [{}]", mode);
-        self.api
+        self.api_client()
             .set_mode(mode)
             .await
             .map_err(|e| format!("更改模式失败: {}", e))?;
@@ -1045,14 +1273,14 @@ impl AppService {
 
     /// Query current proxy mode from Mihomo (rule / global / direct)
     pub async fn proxy_mode(&self) -> Result<String, AppError> {
-        self.api.mode().await.map_err(AppError::from)
+        self.api_client().mode().await.map_err(AppError::from)
     }
 
     /// Test individual node delay
     pub async fn test_node_delay(&self, _group: &str, node: &str) -> Result<u32, AppError> {
         info!("Testing delay for node [{}]", node);
         let delay = self
-            .api
+            .api_client()
             .test_delay(node, "http://www.gstatic.com/generate_204", 2500)
             .await
             .map_err(|e| format!("测速失败: {}", e))?;
@@ -1064,7 +1292,7 @@ impl AppService {
     /// Fetch all routing rules
     pub async fn fetch_rules(&self) -> Result<Vec<RuleItem>, AppError> {
         let rules = self
-            .api
+            .api_client()
             .rules()
             .await
             .map_err(|e| format!("获取分流规则失败: {}", e))?;
@@ -1074,7 +1302,7 @@ impl AppService {
 
     /// Fetch all rule providers
     pub async fn fetch_rule_providers(&self) -> Result<Vec<RuleProvider>, AppError> {
-        self.api
+        self.api_client()
             .rule_providers()
             .await
             .map_err(|e| AppError::from(format!("获取规则集失败: {}", e)))
@@ -1083,7 +1311,7 @@ impl AppService {
     /// Update a rule provider
     pub async fn update_rule_provider(&self, name: &str) -> Result<(), AppError> {
         info!("Updating rule provider [{}]", name);
-        self.api
+        self.api_client()
             .update_rule_provider(name)
             .await
             .map_err(|e| format!("更新规则集失败: {}", e))?;
@@ -1151,14 +1379,19 @@ impl AppService {
         }
 
         // 3. Trigger Mihomo reload if running
-        let kernel_status =
-            KernelManager::check_status(&self.storage, self.controller_port, &self.secret)
-                .await
-                .unwrap_or(KernelStatus::Stopped);
+        let cfg = self.runtime_config();
+        let kernel_status = KernelManager::check_status(
+            &self.storage,
+            cfg.controller_port,
+            &self.secret,
+            cfg.custom_kernel_path.as_deref(),
+        )
+        .await
+        .unwrap_or(KernelStatus::Stopped);
         if kernel_status == KernelStatus::Running {
             let config_path = self.storage.active_config_path();
             let config_path_str = config_path.to_str().unwrap_or("config.yaml");
-            let _ = self.api.reload_config(config_path_str, true).await;
+            let _ = cfg.api.reload_config(config_path_str, true).await;
         }
 
         self.emit_event(AppEvent::GeoUpdated);
@@ -1167,21 +1400,21 @@ impl AppService {
     }
 
     pub async fn connections(&self) -> Result<ConnectionsSnapshot, AppError> {
-        self.api
+        self.api_client()
             .connections()
             .await
             .map_err(|e| AppError::from(e.to_string()))
     }
 
     pub async fn close_connection(&self, id: &str) -> Result<(), AppError> {
-        self.api
+        self.api_client()
             .close_connection(id)
             .await
             .map_err(|e| AppError::from(e.to_string()))
     }
 
     pub async fn close_all_connections(&self) -> Result<(), AppError> {
-        self.api
+        self.api_client()
             .close_all_connections()
             .await
             .map_err(|e| AppError::from(e.to_string()))
@@ -1192,7 +1425,7 @@ impl AppService {
         level: &str,
         sender: async_channel::Sender<gihomo_core::LogMessage>,
     ) -> Result<(), AppError> {
-        self.api
+        self.api_client()
             .stream_logs(level, sender)
             .await
             .map_err(|e| AppError::from(e.to_string()))
@@ -1228,5 +1461,32 @@ impl AppService {
             .rotate_and_clean_kernel_logs(retention.max_age(), SAFETY_CAP_BYTES)
             .await
             .map_err(|e| format!("维护日志文件失败: {}", e).into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_validate_ports() {
+        assert!(validate_ports(7890, 9090).is_ok());
+        assert!(validate_ports(0, 9090).is_err());
+        assert!(validate_ports(7890, 0).is_err());
+        assert!(validate_ports(7890, 7890).is_err());
+    }
+
+    #[test]
+    fn test_normalize_custom_kernel_path() {
+        assert_eq!(normalize_custom_kernel_path(None), None);
+        assert_eq!(normalize_custom_kernel_path(Some(PathBuf::from(""))), None);
+        assert_eq!(
+            normalize_custom_kernel_path(Some(PathBuf::from("   "))),
+            None
+        );
+        assert_eq!(
+            normalize_custom_kernel_path(Some(PathBuf::from(" /opt/mihomo "))),
+            Some(PathBuf::from("/opt/mihomo"))
+        );
     }
 }

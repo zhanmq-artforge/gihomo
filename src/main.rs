@@ -9,13 +9,49 @@ use tracing_subscriber::EnvFilter;
 use gihomo_app::AppService;
 use gihomo_ui::{ExitCode, GihomoApplication, APPLICATION_ID};
 
-const DEFAULT_MIXED_PORT: u16 = 7890;
-const DEFAULT_CONTROLLER_PORT: u16 = 9090;
+fn default_log_filter() -> &'static str {
+    if cfg!(debug_assertions) {
+        "gihomo=debug,gihomo_ui=debug,gihomo_app=debug,gihomo_infra=debug,info"
+    } else {
+        "gihomo=info,gihomo_ui=info,gihomo_app=info,gihomo_infra=info,warn"
+    }
+}
+
+fn normalize_startup_ports(mixed_port: u16, controller_port: u16) -> (u16, u16) {
+    let default_mixed = gihomo_ui::i18n::DEFAULT_MIXED_PORT;
+    let default_controller = gihomo_ui::i18n::DEFAULT_CONTROLLER_PORT;
+
+    let mixed = if mixed_port == 0 {
+        warn!(
+            "Configured mixed_port is 0; falling back to {}",
+            default_mixed
+        );
+        default_mixed
+    } else {
+        mixed_port
+    };
+    let controller = if controller_port == 0 || controller_port == mixed {
+        let fallback = if default_controller == mixed {
+            default_controller.saturating_add(1)
+        } else {
+            default_controller
+        };
+        warn!(
+            mixed_port = mixed,
+            controller_port = controller_port,
+            fallback = fallback,
+            "Invalid controller_port configuration; falling back"
+        );
+        fallback
+    } else {
+        controller_port
+    };
+    (mixed, controller)
+}
 
 fn init_logging() {
-    let env_filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| {
-        EnvFilter::new("gihomo=debug,gihomo_ui=debug,gihomo_app=debug,gihomo_infra=debug,info")
-    });
+    let env_filter =
+        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(default_log_filter()));
 
     tracing_subscriber::registry()
         .with(env_filter)
@@ -88,9 +124,27 @@ fn main() -> ExitCode {
 
     // --- Below is ONLY executed by the Primary Instance ---
 
+    let (mixed_port, controller_port) = normalize_startup_ports(
+        gihomo_ui::i18n::mixed_port_config(),
+        gihomo_ui::i18n::controller_port_config(),
+    );
+    let custom_kernel_path = {
+        let raw = gihomo_ui::i18n::custom_kernel_path_config();
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(std::path::PathBuf::from(trimmed))
+        }
+    };
+
     // Create a persistent local-only controller secret before starting background tasks.
     let service = rt
-        .block_on(AppService::new(DEFAULT_MIXED_PORT, DEFAULT_CONTROLLER_PORT))
+        .block_on(AppService::new_with_kernel_path(
+            mixed_port,
+            controller_port,
+            custom_kernel_path,
+        ))
         .expect("Failed to initialize application service");
 
     // Initialize environment & background tasks
@@ -138,4 +192,40 @@ fn main() -> ExitCode {
     let status = app.run();
     info!(exit_code = ?status, "Gihomo primary instance terminated gracefully");
     status
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_default_log_filter_matches_build_profile() {
+        let filter = default_log_filter();
+        if cfg!(debug_assertions) {
+            assert!(filter.contains("gihomo=debug"));
+        } else {
+            assert!(filter.contains("gihomo=info"));
+            assert!(!filter.contains("=debug"));
+        }
+    }
+
+    #[test]
+    fn test_normalize_startup_ports() {
+        assert_eq!(normalize_startup_ports(7891, 9091), (7891, 9091));
+        assert_eq!(
+            normalize_startup_ports(0, 9090),
+            (
+                gihomo_ui::i18n::DEFAULT_MIXED_PORT,
+                gihomo_ui::i18n::DEFAULT_CONTROLLER_PORT
+            )
+        );
+        assert_eq!(
+            normalize_startup_ports(7890, 0),
+            (7890, gihomo_ui::i18n::DEFAULT_CONTROLLER_PORT)
+        );
+        assert_eq!(
+            normalize_startup_ports(9090, 9090),
+            (9090, gihomo_ui::i18n::DEFAULT_CONTROLLER_PORT + 1)
+        );
+    }
 }
