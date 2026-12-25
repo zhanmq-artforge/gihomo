@@ -10,6 +10,7 @@ depends=('gtk4' 'libadwaita' 'glib2' 'libcap')
 optdepends=('polkit: for TUN mode permissions and systemd-resolved integration')
 provides=('gihomo')
 conflicts=('gihomo')
+install=gihomo.install
 
 package() {
     install -d "${pkgdir}/usr/bin"
@@ -17,6 +18,7 @@ package() {
 
     install -d "${pkgdir}/usr/lib/gihomo/bin"
     install -m 755 "${srcdir}/../../assets/mihomo" "${pkgdir}/usr/lib/gihomo/bin/mihomo"
+    install -m 755 "${srcdir}/../../data/gihomo-tun-helper" "${pkgdir}/usr/lib/gihomo/gihomo-tun-helper"
 
     install -d "${pkgdir}/usr/share/applications"
     install -m 644 "${srcdir}/../../data/art.artforge.Gihomo.desktop.in" "${pkgdir}/usr/share/applications/art.artforge.Gihomo.desktop"
@@ -29,6 +31,9 @@ package() {
 
     install -d "${pkgdir}/usr/share/metainfo"
     install -m 644 "${srcdir}/../../data/art.artforge.Gihomo.metainfo.xml.in" "${pkgdir}/usr/share/metainfo/art.artforge.Gihomo.metainfo.xml"
+
+    install -d "${pkgdir}/usr/share/polkit-1/actions"
+    install -m 644 "${srcdir}/../../data/art.artforge.Gihomo.policy" "${pkgdir}/usr/share/polkit-1/actions/art.artforge.Gihomo.policy"
 
     install -d "${pkgdir}/usr/share/polkit-1/rules.d"
     install -m 644 "${srcdir}/../../data/art.artforge.Gihomo.rules" "${pkgdir}/usr/share/polkit-1/rules.d/art.artforge.Gihomo.rules"

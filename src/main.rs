@@ -24,6 +24,37 @@ fn init_logging() {
 }
 
 fn main() -> ExitCode {
+    let mut raw_args = std::env::args_os().skip(1);
+    if let Some(first) = raw_args.next() {
+        if first == gihomo_app::SUPERVISOR_FLAG {
+            let Some(kernel_bin) = raw_args.next().map(std::path::PathBuf::from) else {
+                eprintln!(
+                    "Usage: gihomo {} <kernel-bin> [args...]",
+                    gihomo_app::SUPERVISOR_FLAG
+                );
+                return ExitCode::FAILURE;
+            };
+            let kernel_args: Vec<std::ffi::OsString> = raw_args.collect();
+            let rt = match tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            {
+                Ok(rt) => rt,
+                Err(e) => {
+                    eprintln!("Failed to initialize supervisor runtime: {e}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            return match rt.block_on(gihomo_app::run_kernel_supervisor(kernel_bin, kernel_args)) {
+                Ok(code) => ExitCode::from(code.clamp(0, u8::MAX as i32)),
+                Err(e) => {
+                    eprintln!("Kernel supervisor error: {e}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
+    }
+
     init_logging();
 
     info!(

@@ -72,6 +72,15 @@ cp "data/${APP_ID}.metainfo.xml.in" \
    "${BUNDLE_DIR}/share/metainfo/${APP_ID}.metainfo.xml"
 chmod 644 "${BUNDLE_DIR}/share/metainfo/${APP_ID}.metainfo.xml"
 
+mkdir -p "${BUNDLE_DIR}/lib/gihomo"
+cp "data/gihomo-tun-helper" "${BUNDLE_DIR}/lib/gihomo/gihomo-tun-helper"
+chmod 755 "${BUNDLE_DIR}/lib/gihomo/gihomo-tun-helper"
+
+mkdir -p "${BUNDLE_DIR}/share/polkit-1/actions"
+cp "data/${APP_ID}.policy" \
+   "${BUNDLE_DIR}/share/polkit-1/actions/${APP_ID}.policy"
+chmod 644 "${BUNDLE_DIR}/share/polkit-1/actions/${APP_ID}.policy"
+
 cp "data/${APP_ID}.rules" \
    "${BUNDLE_DIR}/share/polkit-1/rules.d/${APP_ID}.rules"
 chmod 644 "${BUNDLE_DIR}/share/polkit-1/rules.d/${APP_ID}.rules"
@@ -92,6 +101,7 @@ install -m 755 bin/gihomo "${PREFIX}/bin/gihomo"
 
 install -d "${PREFIX}/lib/gihomo/bin"
 install -m 755 bin/mihomo "${PREFIX}/lib/gihomo/bin/mihomo"
+install -m 755 lib/gihomo/gihomo-tun-helper "${PREFIX}/lib/gihomo/gihomo-tun-helper"
 
 # Setcap for TUN mode if root
 if [ "$(id -u)" -eq 0 ] && command -v setcap >/dev/null 2>&1; then
@@ -111,6 +121,8 @@ install -d "${PREFIX}/share/metainfo"
 install -m 644 share/metainfo/*.metainfo.xml "${PREFIX}/share/metainfo/"
 
 if [ "$(id -u)" -eq 0 ]; then
+    install -d "/usr/share/polkit-1/actions"
+    install -m 644 share/polkit-1/actions/*.policy "/usr/share/polkit-1/actions/" 2>/dev/null || true
     install -d "/etc/polkit-1/rules.d"
     install -m 644 share/polkit-1/rules.d/*.rules "/etc/polkit-1/rules.d/" 2>/dev/null || true
 fi

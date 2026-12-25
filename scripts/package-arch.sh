@@ -77,6 +77,14 @@ cp "data/${APP_ID}.metainfo.xml.in" \
    "${BUILD_DIR}/usr/share/metainfo/${APP_ID}.metainfo.xml"
 chmod 644 "${BUILD_DIR}/usr/share/metainfo/${APP_ID}.metainfo.xml"
 
+cp "data/gihomo-tun-helper" "${BUILD_DIR}/usr/lib/gihomo/gihomo-tun-helper"
+chmod 755 "${BUILD_DIR}/usr/lib/gihomo/gihomo-tun-helper"
+
+mkdir -p "${BUILD_DIR}/usr/share/polkit-1/actions"
+cp "data/${APP_ID}.policy" \
+   "${BUILD_DIR}/usr/share/polkit-1/actions/${APP_ID}.policy"
+chmod 644 "${BUILD_DIR}/usr/share/polkit-1/actions/${APP_ID}.policy"
+
 cp "data/${APP_ID}.rules" \
    "${BUILD_DIR}/usr/share/polkit-1/rules.d/${APP_ID}.rules"
 chmod 644 "${BUILD_DIR}/usr/share/polkit-1/rules.d/${APP_ID}.rules"

@@ -7,7 +7,7 @@ License:        GPL-3.0-or-later
 URL:            https://github.com/zhanmq-artforge/gihomo
 Source0:        %{name}-%{version}.tar.gz
 
-BuildRequires:  rust >= 1.75
+BuildRequires:  rust >= 1.80
 BuildRequires:  cargo
 BuildRequires:  pkgconfig(gtk4) >= 4.12
 BuildRequires:  pkgconfig(libadwaita-1) >= 1.5
@@ -36,6 +36,7 @@ cargo build --release
 rm -rf %{buildroot}
 install -D -p -m 0755 target/release/gihomo %{buildroot}%{_bindir}/gihomo
 install -D -p -m 0755 assets/mihomo %{buildroot}%{_libdir}/gihomo/bin/mihomo
+install -D -p -m 0755 data/gihomo-tun-helper %{buildroot}%{_libdir}/gihomo/gihomo-tun-helper
 install -D -p -m 0644 data/art.artforge.Gihomo.desktop.in %{buildroot}%{_datadir}/applications/art.artforge.Gihomo.desktop
 install -D -p -m 0644 data/icons/hicolor/scalable/apps/art.artforge.Gihomo.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/art.artforge.Gihomo.svg
 install -D -p -m 0644 data/icons/hicolor/scalable/apps/art.artforge.Gihomo-blue.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/art.artforge.Gihomo-blue.svg
@@ -44,20 +45,14 @@ install -D -p -m 0644 data/icons/hicolor/scalable/apps/art.artforge.Gihomo-green
 install -D -p -m 0644 data/icons/hicolor/scalable/apps/art.artforge.Gihomo-red.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/art.artforge.Gihomo-red.svg
 install -D -p -m 0644 data/art.artforge.Gihomo.gschema.xml %{buildroot}%{_datadir}/glib-2.0/schemas/art.artforge.Gihomo.gschema.xml
 install -D -p -m 0644 data/art.artforge.Gihomo.metainfo.xml.in %{buildroot}%{_datadir}/metainfo/art.artforge.Gihomo.metainfo.xml
+install -D -p -m 0644 data/art.artforge.Gihomo.policy %{buildroot}%{_datadir}/polkit-1/actions/art.artforge.Gihomo.policy
 install -D -p -m 0644 data/art.artforge.Gihomo.rules %{buildroot}%{_datadir}/polkit-1/rules.d/art.artforge.Gihomo.rules
 
 %post
-if [ $1 -eq 1 ]; then
-    glib-compile-schemas %{_datadir}/glib-2.0/schemas &>/dev/null || :
-    update-desktop-database &>/dev/null || :
-    touch --no-create %{_datadir}/icons/hicolor &>/dev/null || :
-    gtk-update-icon-cache %{_datadir}/icons/hicolor &>/dev/null || :
-    if [ -x %{_libdir}/gihomo/bin/mihomo ]; then
-        setcap cap_net_admin,cap_net_bind_service=+ep %{_libdir}/gihomo/bin/mihomo &>/dev/null || :
-    elif [ -x %{_bindir}/mihomo ]; then
-        setcap cap_net_admin,cap_net_bind_service=+ep %{_bindir}/mihomo &>/dev/null || :
-    fi
-fi
+glib-compile-schemas %{_datadir}/glib-2.0/schemas &>/dev/null || :
+update-desktop-database &>/dev/null || :
+touch --no-create %{_datadir}/icons/hicolor &>/dev/null || :
+gtk-update-icon-cache %{_datadir}/icons/hicolor &>/dev/null || :
 
 %postun
 glib-compile-schemas %{_datadir}/glib-2.0/schemas &>/dev/null || :
@@ -68,11 +63,13 @@ gtk-update-icon-cache %{_datadir}/icons/hicolor &>/dev/null || :
 %files
 %license LICENSE*
 %{_bindir}/gihomo
-%{_libdir}/gihomo/bin/mihomo
+%caps(cap_net_admin,cap_net_bind_service=ep) %{_libdir}/gihomo/bin/mihomo
+%{_libdir}/gihomo/gihomo-tun-helper
 %{_datadir}/applications/art.artforge.Gihomo.desktop
 %{_datadir}/icons/hicolor/scalable/apps/art.artforge.Gihomo*.svg
 %{_datadir}/glib-2.0/schemas/art.artforge.Gihomo.gschema.xml
 %{_datadir}/metainfo/art.artforge.Gihomo.metainfo.xml
+%{_datadir}/polkit-1/actions/art.artforge.Gihomo.policy
 %{_datadir}/polkit-1/rules.d/art.artforge.Gihomo.rules
 
 %changelog
