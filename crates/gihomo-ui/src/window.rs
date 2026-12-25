@@ -210,7 +210,11 @@ mod imp {
 
             crate::i18n::init_i18n_and_theme();
 
-            obj.set_default_size(980, 680);
+            let (width, height, maximized) = crate::i18n::load_window_state();
+            obj.set_default_size(width, height);
+            if maximized {
+                obj.maximize();
+            }
             obj.set_title(Some(crate::i18n::tr("app_name")));
 
             // Configure Adaptive NavigationSplitView
@@ -314,11 +318,26 @@ impl MainWindow {
         }
     }
 
+    fn persist_window_state(w: &Self) {
+        let maximized = w.is_maximized();
+        let (width, height) = if maximized {
+            w.default_size()
+        } else {
+            (w.width(), w.height())
+        };
+        crate::i18n::save_window_state(width, height, maximized);
+    }
+
     pub fn new(app: &impl IsA<gtk4::Application>, service: AppService) -> Self {
         Self::init_custom_styles();
         let win: Self = glib::Object::builder().property("application", app).build();
 
+        win.connect_unmap(|w| {
+            Self::persist_window_state(w);
+        });
+
         win.connect_close_request(|w| {
+            Self::persist_window_state(w);
             let close_to_tray = crate::i18n::close_to_tray_config();
             let tray_available = crate::tray::is_tray_available();
             if crate::tray::should_hide_on_close(close_to_tray, tray_available) {

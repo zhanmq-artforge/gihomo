@@ -24,10 +24,13 @@ pub struct SettingsView {
     lang_row: adw::ComboRow,
     is_updating_lang: Rc<Cell<bool>>,
     net_group: adw::PreferencesGroup,
-    mixed_port_row: adw::ActionRow,
-    controller_row: adw::ActionRow,
+    apply_ports_btn: Button,
+    mixed_port_row: adw::SpinRow,
+    controller_row: adw::SpinRow,
     kernel_group: adw::PreferencesGroup,
     kernel_path_row: adw::ActionRow,
+    browse_kernel_btn: Button,
+    reset_kernel_btn: Button,
     tun_cap_row: adw::ActionRow,
     tun_cap_badge: Label,
     btn_auth_tun: Button,
@@ -189,20 +192,81 @@ impl SettingsView {
             .description(tr("settings_net_ports_desc"))
             .build();
 
-        let mixed_port_row = adw::ActionRow::builder()
-            .title(tr("settings_mixed_port"))
-            .subtitle(tr("settings_mixed_port_sub"))
-            .title_lines(1)
-            .subtitle_lines(1)
+        let mixed_port_row = adw::SpinRow::with_range(1024.0, 65535.0, 1.0);
+        mixed_port_row.set_title(tr("settings_mixed_port"));
+        mixed_port_row.set_subtitle(tr("settings_mixed_port_sub"));
+        mixed_port_row.set_title_lines(1);
+        mixed_port_row.set_subtitle_lines(1);
+        mixed_port_row.set_numeric(true);
+        mixed_port_row.set_digits(0);
+        mixed_port_row.set_value(f64::from(service.mixed_port()));
+
+        let controller_row = adw::SpinRow::with_range(1024.0, 65535.0, 1.0);
+        controller_row.set_title(tr("settings_controller"));
+        controller_row.set_subtitle(tr("settings_controller_sub"));
+        controller_row.set_title_lines(1);
+        controller_row.set_subtitle_lines(1);
+        controller_row.set_numeric(true);
+        controller_row.set_digits(0);
+        controller_row.set_value(f64::from(service.controller_port()));
+
+        let apply_ports_btn = Button::builder()
+            .label(crate::window::tr_bi("应用", "Apply"))
+            .valign(gtk4::Align::Center)
+            .css_classes(["suggested-action"])
             .build();
 
-        let controller_row = adw::ActionRow::builder()
-            .title(tr("settings_controller"))
-            .subtitle(tr("settings_controller_sub"))
-            .title_lines(1)
-            .subtitle_lines(1)
-            .build();
+        {
+            let svc = service.clone();
+            let mixed_row = mixed_port_row.clone();
+            let ctrl_row = controller_row.clone();
+            let btn = apply_ports_btn.clone();
+            apply_ports_btn.connect_clicked(move |_| {
+                let mixed = mixed_row.value().round() as u16;
+                let controller = ctrl_row.value().round() as u16;
+                if mixed == controller {
+                    svc.emit_event(gihomo_app::AppEvent::ErrorOccurred(
+                        crate::window::tr_bi(
+                            "混合端口与控制端口不能相同",
+                            "Mixed port and controller port must differ",
+                        )
+                        .to_string(),
+                    ));
+                    return;
+                }
 
+                btn.set_sensitive(false);
+                let svc_inner = svc.clone();
+                let btn_inner = btn.clone();
+                glib::MainContext::default().spawn_local(async move {
+                    match svc_inner.set_ports(mixed, controller).await {
+                        Ok(()) => {
+                            crate::i18n::set_ports(mixed, controller);
+                            svc_inner.emit_event(gihomo_app::AppEvent::Notification(
+                                crate::window::tr_bi(
+                                    "端口设置已保存并应用",
+                                    "Port settings saved and applied",
+                                )
+                                .to_string(),
+                            ));
+                        }
+                        Err(err) => {
+                            svc_inner.emit_event(gihomo_app::AppEvent::ErrorOccurred(format!(
+                                "{}: {}",
+                                crate::window::tr_bi(
+                                    "应用端口设置失败",
+                                    "Failed to apply port settings"
+                                ),
+                                err
+                            )));
+                        }
+                    }
+                    btn_inner.set_sensitive(true);
+                });
+            });
+        }
+
+        net_group.set_header_suffix(Some(&apply_ports_btn));
         net_group.add(&mixed_port_row);
         net_group.add(&controller_row);
 
@@ -212,10 +276,7 @@ impl SettingsView {
             .description(tr("settings_kernel_desc"))
             .build();
 
-        let kernel_bin_path = service
-            .find_kernel_binary()
-            .map(|p| p.to_string_lossy().to_string())
-            .unwrap_or_else(|| tr("kernel_not_found").to_string());
+        let kernel_bin_path = format_kernel_path_subtitle(&service);
 
         let kernel_path_row = adw::ActionRow::builder()
             .title(tr("settings_kernel_path"))
@@ -223,6 +284,26 @@ impl SettingsView {
             .title_lines(1)
             .subtitle_lines(1)
             .build();
+
+        let browse_kernel_label = crate::window::tr_bi("选择内核文件", "Select kernel binary");
+        let browse_kernel_btn = Button::builder()
+            .icon_name("document-open-symbolic")
+            .tooltip_text(browse_kernel_label)
+            .valign(gtk4::Align::Center)
+            .css_classes(["flat"])
+            .build();
+        browse_kernel_btn
+            .update_property(&[gtk4::accessible::Property::Label(browse_kernel_label)]);
+
+        let reset_kernel_label = crate::window::tr_bi("恢复自动检测", "Reset to auto-detect");
+        let reset_kernel_btn = Button::builder()
+            .icon_name("edit-undo-symbolic")
+            .tooltip_text(reset_kernel_label)
+            .valign(gtk4::Align::Center)
+            .css_classes(["flat"])
+            .sensitive(service.custom_kernel_path().is_some())
+            .build();
+        reset_kernel_btn.update_property(&[gtk4::accessible::Property::Label(reset_kernel_label)]);
 
         let open_config_btn = Button::builder()
             .label(tr("btn_open_config_dir"))
@@ -235,6 +316,8 @@ impl SettingsView {
             launch_directory(btn, &mihomo_dir);
         });
 
+        kernel_path_row.add_suffix(&browse_kernel_btn);
+        kernel_path_row.add_suffix(&reset_kernel_btn);
         kernel_path_row.add_suffix(&open_config_btn);
         kernel_group.add(&kernel_path_row);
 
@@ -260,6 +343,81 @@ impl SettingsView {
             .css_classes(["suggested-action"])
             .visible(false)
             .build();
+
+        // Wire Browse custom kernel binary button
+        {
+            let svc = service.clone();
+            let row = kernel_path_row.clone();
+            let reset_btn = reset_kernel_btn.clone();
+            let badge = tun_cap_badge.clone();
+            let auth_btn = btn_auth_tun.clone();
+            browse_kernel_btn.connect_clicked(move |btn| {
+                let parent_win = btn.root().and_then(|r| r.downcast::<gtk4::Window>().ok());
+                let dialog = gtk4::FileDialog::builder()
+                    .title(crate::window::tr_bi("选择内核文件", "Select kernel binary"))
+                    .modal(true)
+                    .build();
+
+                let svc_cb = svc.clone();
+                let row_cb = row.clone();
+                let reset_cb = reset_btn.clone();
+                let badge_cb = badge.clone();
+                let auth_cb = auth_btn.clone();
+                dialog.open(parent_win.as_ref(), gio::Cancellable::NONE, move |res| {
+                    let file = match res {
+                        Ok(f) => f,
+                        Err(err)
+                            if err.matches(gtk4::DialogError::Dismissed)
+                                || err.matches(gtk4::DialogError::Cancelled) =>
+                        {
+                            return;
+                        }
+                        Err(err) => {
+                            svc_cb.emit_event(gihomo_app::AppEvent::ErrorOccurred(err.to_string()));
+                            return;
+                        }
+                    };
+
+                    if let Some(path) = file.path() {
+                        crate::i18n::set_custom_kernel_path(path.to_string_lossy().to_string());
+                        svc_cb.set_custom_kernel_path(Some(path));
+                        row_cb.set_subtitle(&format_kernel_path_subtitle(&svc_cb));
+                        reset_cb.set_sensitive(true);
+                        refresh_tun_cap_badge(&svc_cb, &badge_cb, &auth_cb);
+                        svc_cb.emit_event(gihomo_app::AppEvent::Notification(
+                            crate::window::tr_bi(
+                                "已更新自定义内核路径（重启内核生效）",
+                                "Custom kernel path updated (restart kernel to apply)",
+                            )
+                            .to_string(),
+                        ));
+                    }
+                });
+            });
+        }
+
+        // Wire Reset kernel path to auto-detect button
+        {
+            let svc = service.clone();
+            let row = kernel_path_row.clone();
+            let reset_btn = reset_kernel_btn.clone();
+            let badge = tun_cap_badge.clone();
+            let auth_btn = btn_auth_tun.clone();
+            reset_kernel_btn.connect_clicked(move |_| {
+                crate::i18n::set_custom_kernel_path(String::new());
+                svc.set_custom_kernel_path(None);
+                row.set_subtitle(&format_kernel_path_subtitle(&svc));
+                reset_btn.set_sensitive(false);
+                refresh_tun_cap_badge(&svc, &badge, &auth_btn);
+                svc.emit_event(gihomo_app::AppEvent::Notification(
+                    crate::window::tr_bi(
+                        "已恢复自动检测内核路径（重启内核生效）",
+                        "Kernel path reset to auto-detect (restart kernel to apply)",
+                    )
+                    .to_string(),
+                ));
+            });
+        }
 
         let open_logs_btn = Button::builder()
             .label(tr("btn_open_log_dir"))
@@ -565,10 +723,13 @@ impl SettingsView {
             lang_row,
             is_updating_lang,
             net_group,
+            apply_ports_btn,
             mixed_port_row,
             controller_row,
             kernel_group,
             kernel_path_row,
+            browse_kernel_btn,
+            reset_kernel_btn,
             tun_cap_row,
             tun_cap_badge,
             btn_auth_tun,
@@ -635,6 +796,8 @@ impl SettingsView {
         self.net_group.set_title(tr("settings_net_ports"));
         self.net_group
             .set_description(Some(tr("settings_net_ports_desc")));
+        self.apply_ports_btn
+            .set_label(crate::window::tr_bi("应用", "Apply"));
         self.mixed_port_row.set_title(tr("settings_mixed_port"));
         self.mixed_port_row
             .set_subtitle(tr("settings_mixed_port_sub"));
@@ -646,6 +809,16 @@ impl SettingsView {
         self.kernel_group
             .set_description(Some(tr("settings_kernel_desc")));
         self.kernel_path_row.set_title(tr("settings_kernel_path"));
+        self.kernel_path_row
+            .set_subtitle(&format_kernel_path_subtitle(&self.service));
+        let browse_label = crate::window::tr_bi("选择内核文件", "Select kernel binary");
+        self.browse_kernel_btn.set_tooltip_text(Some(browse_label));
+        self.browse_kernel_btn
+            .update_property(&[gtk4::accessible::Property::Label(browse_label)]);
+        let reset_label = crate::window::tr_bi("恢复自动检测", "Reset to auto-detect");
+        self.reset_kernel_btn.set_tooltip_text(Some(reset_label));
+        self.reset_kernel_btn
+            .update_property(&[gtk4::accessible::Property::Label(reset_label)]);
         self.tun_cap_row.set_title(tr("settings_tun_cap"));
         self.tun_cap_badge
             .update_property(&[gtk4::accessible::Property::Description(tr(
@@ -654,21 +827,7 @@ impl SettingsView {
         self.btn_auth_tun.set_label(tr("btn_authorize_tun"));
         self.open_config_btn.set_label(tr("btn_open_config_dir"));
 
-        let svc = self.service.clone();
-        let badge = self.tun_cap_badge.clone();
-        let btn = self.btn_auth_tun.clone();
-        glib::MainContext::default().spawn_local(async move {
-            let cap_ok = svc.check_tun_capabilities().await;
-            if cap_ok {
-                badge.set_label(tr("settings_tun_cap_granted"));
-                badge.set_css_classes(&["pill", "caption", "success"]);
-                btn.set_visible(false);
-            } else {
-                badge.set_label(tr("settings_tun_cap_missing"));
-                badge.set_css_classes(&["pill", "caption", "error"]);
-                btn.set_visible(true);
-            }
-        });
+        refresh_tun_cap_badge(&self.service, &self.tun_cap_badge, &self.btn_auth_tun);
 
         self.logs_group.set_title(tr("settings_logs"));
         self.logs_group
@@ -730,6 +889,40 @@ impl SettingsView {
             }
         });
     }
+}
+
+fn format_kernel_path_subtitle(service: &AppService) -> String {
+    if let Some(custom) = service.custom_kernel_path() {
+        let custom_tag = crate::window::tr_bi("自定义", "Custom");
+        if custom.is_file() {
+            format!("{} ({})", custom.display(), custom_tag)
+        } else {
+            format!("{} ({})", custom.display(), tr("kernel_not_found"))
+        }
+    } else {
+        service
+            .find_kernel_binary()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_else(|| tr("kernel_not_found").to_string())
+    }
+}
+
+fn refresh_tun_cap_badge(service: &AppService, badge: &Label, btn: &Button) {
+    let svc = service.clone();
+    let badge = badge.clone();
+    let btn = btn.clone();
+    glib::MainContext::default().spawn_local(async move {
+        let cap_ok = svc.check_tun_capabilities().await;
+        if cap_ok {
+            badge.set_label(tr("settings_tun_cap_granted"));
+            badge.set_css_classes(&["pill", "caption", "success"]);
+            btn.set_visible(false);
+        } else {
+            badge.set_label(tr("settings_tun_cap_missing"));
+            badge.set_css_classes(&["pill", "caption", "error"]);
+            btn.set_visible(true);
+        }
+    });
 }
 
 fn launch_directory(parent_widget: &impl IsA<gtk4::Widget>, dir: &std::path::Path) {
