@@ -14,6 +14,173 @@ use crate::views::{
     SubscriptionsView,
 };
 
+pub(crate) fn tr_bi(zh: &'static str, en: &'static str) -> &'static str {
+    if crate::i18n::current_language_config().resolved() == crate::i18n::ResolvedLanguage::ZhCn {
+        zh
+    } else {
+        en
+    }
+}
+
+pub(crate) fn show_about_dialog(parent: &impl IsA<gtk4::Widget>) {
+    let debug_info = format!(
+        "App: {} ({})\nGTK: {}.{}.{}\nLibadwaita: {}.{}.{}\nOS: {} {}",
+        env!("CARGO_PKG_VERSION"),
+        crate::APPLICATION_ID,
+        gtk4::major_version(),
+        gtk4::minor_version(),
+        gtk4::micro_version(),
+        adw::major_version(),
+        adw::minor_version(),
+        adw::micro_version(),
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+    );
+
+    let about = adw::AboutDialog::builder()
+        .application_name(crate::i18n::tr("app_name"))
+        .application_icon(crate::APPLICATION_ID)
+        .developer_name("zhanmq")
+        .version(env!("CARGO_PKG_VERSION"))
+        .comments(tr_bi(
+            "基于 GTK4 与 Libadwaita 的现代原生 Mihomo 管理客户端",
+            "Modern native GTK4 + Libadwaita management client for Mihomo",
+        ))
+        .website("https://github.com/zhanmq-artforge/gihomo")
+        .issue_url("https://github.com/zhanmq-artforge/gihomo/issues")
+        .license_type(gtk4::License::Gpl30)
+        .debug_info(debug_info)
+        .build();
+    about.present(Some(parent));
+}
+
+pub(crate) fn build_shortcuts_ui_xml(zh: bool) -> String {
+    let (general, menu, prefs, shortcuts, close, quit, current_view, search, refresh) = if zh {
+        (
+            "通用",
+            "打开主菜单",
+            "打开设置",
+            "键盘快捷键",
+            "关闭或隐藏窗口",
+            "退出",
+            "当前页面",
+            "聚焦搜索框",
+            "刷新当前页面",
+        )
+    } else {
+        (
+            "General",
+            "Open primary menu",
+            "Open preferences",
+            "Keyboard shortcuts",
+            "Close or hide window",
+            "Quit",
+            "Current View",
+            "Focus search entry",
+            "Refresh current view",
+        )
+    };
+
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <object class="GtkShortcutsWindow" id="help_overlay">
+    <property name="modal">1</property>
+    <child>
+      <object class="GtkShortcutsSection">
+        <property name="section-name">shortcuts</property>
+        <property name="max-height">12</property>
+        <child>
+          <object class="GtkShortcutsGroup">
+            <property name="title">{general}</property>
+            <child>
+              <object class="GtkShortcutsShortcut">
+                <property name="accelerator">F10</property>
+                <property name="title">{menu}</property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkShortcutsShortcut">
+                <property name="accelerator">&lt;Primary&gt;comma</property>
+                <property name="title">{prefs}</property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkShortcutsShortcut">
+                <property name="accelerator">&lt;Primary&gt;question</property>
+                <property name="title">{shortcuts}</property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkShortcutsShortcut">
+                <property name="accelerator">&lt;Primary&gt;w</property>
+                <property name="title">{close}</property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkShortcutsShortcut">
+                <property name="accelerator">&lt;Primary&gt;q</property>
+                <property name="title">{quit}</property>
+              </object>
+            </child>
+          </object>
+        </child>
+        <child>
+          <object class="GtkShortcutsGroup">
+            <property name="title">{current_view}</property>
+            <child>
+              <object class="GtkShortcutsShortcut">
+                <property name="accelerator">&lt;Primary&gt;f</property>
+                <property name="title">{search}</property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkShortcutsShortcut">
+                <property name="accelerator">&lt;Primary&gt;r</property>
+                <property name="title">{refresh}</property>
+              </object>
+            </child>
+          </object>
+        </child>
+      </object>
+    </child>
+  </object>
+</interface>"#
+    )
+}
+
+pub(crate) fn show_shortcuts_window(parent: &impl IsA<gtk4::Window>) {
+    let zh =
+        crate::i18n::current_language_config().resolved() == crate::i18n::ResolvedLanguage::ZhCn;
+    let xml = build_shortcuts_ui_xml(zh);
+    let builder = gtk4::Builder::from_string(&xml);
+    if let Some(window) = builder.object::<gtk4::ShortcutsWindow>("help_overlay") {
+        window.set_transient_for(Some(parent));
+        window.present();
+    } else {
+        tracing::warn!("Failed to build GtkShortcutsWindow from UI definition");
+    }
+}
+
+fn build_primary_menu() -> gio::Menu {
+    let menu = gio::Menu::new();
+    let info_section = gio::Menu::new();
+    info_section.append(
+        Some(tr_bi("键盘快捷键", "Keyboard Shortcuts")),
+        Some("win.shortcuts"),
+    );
+    info_section.append(
+        Some(tr_bi("关于 Gihomo", "About Gihomo")),
+        Some("win.about"),
+    );
+    menu.append_section(None, &info_section);
+
+    let app_section = gio::Menu::new();
+    app_section.append(Some(tr_bi("退出", "Quit")), Some("app.quit"));
+    menu.append_section(None, &app_section);
+    menu
+}
+
 mod imp {
     use super::*;
 
@@ -23,6 +190,7 @@ mod imp {
         pub split_view: adw::NavigationSplitView,
         pub sidebar_page: adw::NavigationPage,
         pub sidebar_header: adw::HeaderBar,
+        pub menu_button: gtk4::MenuButton,
         pub sidebar_list: gtk4::ListBox,
         pub dashboard: RefCell<Option<Rc<DashboardView>>>,
         pub service: RefCell<Option<AppService>>,
@@ -51,6 +219,16 @@ mod imp {
 
             // 1. Sidebar View Assembly
             self.sidebar_header.set_show_title(true);
+
+            self.menu_button.set_icon_name("open-menu-symbolic");
+            self.menu_button.set_primary(true);
+            let menu_label = tr_bi("主菜单", "Primary Menu");
+            self.menu_button.set_tooltip_text(Some(menu_label));
+            self.menu_button
+                .update_property(&[gtk4::accessible::Property::Label(menu_label)]);
+            self.menu_button.set_menu_model(Some(&build_primary_menu()));
+            self.sidebar_header.pack_end(&self.menu_button);
+
             let sidebar_toolbar = adw::ToolbarView::new();
             sidebar_toolbar.add_top_bar(&self.sidebar_header);
 
@@ -218,10 +396,12 @@ impl MainWindow {
     }
 
     fn create_sidebar_separator() -> gtk4::ListBoxRow {
-        let row = gtk4::ListBoxRow::new();
-        row.set_selectable(false);
-        row.set_activatable(false);
-        row.set_focusable(false);
+        let row = gtk4::ListBoxRow::builder()
+            .selectable(false)
+            .activatable(false)
+            .focusable(false)
+            .accessible_role(gtk4::AccessibleRole::Separator)
+            .build();
         row.add_css_class("sidebar-separator");
 
         let line = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
@@ -245,8 +425,10 @@ impl MainWindow {
         let subscriptions = Rc::new(SubscriptionsView::new(service.clone()));
         let settings = Rc::new(SettingsView::new(service.clone()));
 
-        subscriptions.set_parent_window(self.clone().upcast::<gtk4::Window>());
-        connections.set_parent_window(self.clone().upcast::<gtk4::Window>());
+        let win_handle = self.clone().upcast::<gtk4::Window>();
+        subscriptions.set_parent_window(win_handle.clone());
+        connections.set_parent_window(win_handle.clone());
+        logs.set_parent_window(win_handle);
 
         // Initial content
         imp.split_view.set_content(Some(&dashboard.page));
@@ -371,6 +553,109 @@ impl MainWindow {
         // Default select Dashboard
         imp.sidebar_list.select_row(Some(&row_dash));
 
+        // Register window-level GActions (paired with accelerators in GihomoApplication::startup)
+        {
+            let close_action = gio::SimpleAction::new("close", None);
+            let win_weak = self.downgrade();
+            close_action.connect_activate(move |_, _| {
+                if let Some(win) = win_weak.upgrade() {
+                    win.close();
+                }
+            });
+            self.add_action(&close_action);
+
+            let prefs_action = gio::SimpleAction::new("preferences", None);
+            let sidebar_list = imp.sidebar_list.clone();
+            let row_settings_for_action = row_settings.clone();
+            prefs_action.connect_activate(move |_, _| {
+                sidebar_list.select_row(Some(&row_settings_for_action));
+            });
+            self.add_action(&prefs_action);
+
+            let shortcuts_action = gio::SimpleAction::new("shortcuts", None);
+            let win_weak = self.downgrade();
+            shortcuts_action.connect_activate(move |_, _| {
+                if let Some(win) = win_weak.upgrade() {
+                    show_shortcuts_window(&win);
+                }
+            });
+            self.add_action(&shortcuts_action);
+
+            let about_action = gio::SimpleAction::new("about", None);
+            let win_weak = self.downgrade();
+            about_action.connect_activate(move |_, _| {
+                if let Some(win) = win_weak.upgrade() {
+                    show_about_dialog(&win);
+                }
+            });
+            self.add_action(&about_action);
+
+            let refresh_action = gio::SimpleAction::new("refresh", None);
+            let split_view_ref = imp.split_view.clone();
+            let win_weak = self.downgrade();
+            let proxies_ref = proxies.clone();
+            let connections_ref = connections.clone();
+            let rules_ref = rules.clone();
+            let subs_ref = subscriptions.clone();
+            let settings_ref = settings.clone();
+            let service_ref = service.clone();
+            refresh_action.connect_activate(move |_, _| {
+                let Some(tag) = split_view_ref
+                    .content()
+                    .and_then(|page| page.tag())
+                    .map(|t| t.to_string())
+                else {
+                    return;
+                };
+                match tag.as_str() {
+                    "dashboard" => {
+                        if let Some(win) = win_weak.upgrade() {
+                            win.resync_runtime_state();
+                        }
+                    }
+                    "proxies" => proxies_ref.trigger_refresh(),
+                    "connections" => connections_ref.fetch_connections(),
+                    "rules" => rules_ref.trigger_refresh(),
+                    "subscriptions" => {
+                        let svc = service_ref.clone();
+                        let subs = subs_ref.clone();
+                        glib::MainContext::default().spawn_local(async move {
+                            if let Ok(list) = svc.subscriptions().await {
+                                subs.update_subscriptions(&list);
+                            }
+                        });
+                    }
+                    "settings" => settings_ref.update_geo_status(),
+                    _ => {}
+                }
+            });
+            self.add_action(&refresh_action);
+
+            let search_action = gio::SimpleAction::new("search", None);
+            let split_view_search = imp.split_view.clone();
+            let proxies_search = proxies.clone();
+            let connections_search = connections.clone();
+            let rules_search = rules.clone();
+            let logs_search = logs.clone();
+            search_action.connect_activate(move |_, _| {
+                let Some(tag) = split_view_search
+                    .content()
+                    .and_then(|page| page.tag())
+                    .map(|t| t.to_string())
+                else {
+                    return;
+                };
+                match tag.as_str() {
+                    "proxies" => proxies_search.focus_search(),
+                    "connections" => connections_search.focus_search(),
+                    "rules" => rules_search.focus_search(),
+                    "logs" => logs_search.focus_search(),
+                    _ => {}
+                }
+            });
+            self.add_action(&search_action);
+        }
+
         // Listen for Language Changes
         let mut lang_rx = crate::i18n::language_change_receiver();
         let db_for_lang = dashboard.clone();
@@ -381,12 +666,18 @@ impl MainWindow {
         let subs_for_lang = subscriptions.clone();
         let settings_for_lang = settings.clone();
         let sidebar_page_clone = imp.sidebar_page.clone();
+        let menu_button_clone = imp.menu_button.clone();
 
         glib::MainContext::default().spawn_local(async move {
             while let Ok(()) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) =
                 lang_rx.recv().await
             {
                 sidebar_page_clone.set_title(crate::i18n::tr("app_name"));
+                let menu_label = tr_bi("主菜单", "Primary Menu");
+                menu_button_clone.set_tooltip_text(Some(menu_label));
+                menu_button_clone.update_property(&[gtk4::accessible::Property::Label(menu_label)]);
+                menu_button_clone.set_menu_model(Some(&build_primary_menu()));
+
                 lbl_dash.set_label(crate::i18n::tr("tab_dashboard"));
                 lbl_proxies.set_label(crate::i18n::tr("tab_proxies"));
                 lbl_subs.set_label(crate::i18n::tr("tab_subscriptions"));
@@ -545,5 +836,38 @@ impl MainWindow {
                 }
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_shortcuts_ui_xml_contains_all_accels_escaped() {
+        let expected_escaped = [
+            "F10",
+            "&lt;Primary&gt;comma",
+            "&lt;Primary&gt;question",
+            "&lt;Primary&gt;w",
+            "&lt;Primary&gt;q",
+            "&lt;Primary&gt;f",
+            "&lt;Primary&gt;r",
+        ];
+
+        for zh in [false, true] {
+            let xml = build_shortcuts_ui_xml(zh);
+            assert!(
+                !xml.contains("<Primary>"),
+                "Accelerator XML must escape angle brackets"
+            );
+            assert!(xml.contains("class=\"GtkShortcutsWindow\" id=\"help_overlay\""));
+            for accel in expected_escaped {
+                assert!(
+                    xml.contains(&format!(">{accel}</property>")),
+                    "Missing accelerator {accel} in shortcuts XML (zh={zh})"
+                );
+            }
+        }
     }
 }

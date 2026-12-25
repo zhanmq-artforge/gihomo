@@ -80,6 +80,11 @@ fn setup_node_actions(
         .css_classes(["flat", "circular"])
         .tooltip_text(i18n::tr("tooltip_ping_node"))
         .build();
+    node_ping_btn.update_property(&[gtk4::accessible::Property::Label(&format!(
+        "{} {}",
+        i18n::tr("tooltip_ping_node"),
+        node_name
+    ))]);
 
     {
         let service = service.clone();
@@ -129,6 +134,11 @@ fn setup_node_actions(
             .css_classes(["flat", "circular"])
             .valign(gtk4::Align::Center)
             .build();
+        select_btn.update_property(&[gtk4::accessible::Property::Label(&format!(
+            "{} {}",
+            i18n::tr("btn_select"),
+            node_name
+        ))]);
 
         let service_btn = service.clone();
         let group_btn = group_name.to_string();
@@ -862,6 +872,9 @@ impl ProxiesView {
             .valign(gtk4::Align::Center)
             .css_classes(["flat"])
             .build();
+        ping_all_btn.update_property(&[gtk4::accessible::Property::Label(i18n::tr(
+            "tooltip_ping_all_groups",
+        ))]);
 
         let refresh_btn = Button::builder()
             .icon_name("view-refresh-symbolic")
@@ -869,6 +882,9 @@ impl ProxiesView {
             .valign(gtk4::Align::Center)
             .css_classes(["flat"])
             .build();
+        refresh_btn.update_property(&[gtk4::accessible::Property::Label(i18n::tr(
+            "tooltip_refresh_proxies",
+        ))]);
 
         action_row.append(&ping_all_btn);
         action_row.append(&refresh_btn);
@@ -1125,6 +1141,16 @@ impl ProxiesView {
         }
     }
 
+    pub fn focus_search(&self) {
+        self.search_entry.grab_focus();
+    }
+
+    pub fn trigger_refresh(&self) {
+        if self.refresh_btn.is_sensitive() {
+            self.refresh_btn.emit_clicked();
+        }
+    }
+
     pub fn update_ui_text(&self) {
         self.page.set_title(i18n::tr("tab_proxies"));
         self.mode_label.set_label(i18n::tr("proxies_mode_label"));
@@ -1146,8 +1172,16 @@ impl ProxiesView {
             .set_placeholder_text(Some(i18n::tr("proxy_search_placeholder")));
         self.ping_all_btn
             .set_tooltip_text(Some(i18n::tr("tooltip_ping_all_groups")));
+        self.ping_all_btn
+            .update_property(&[gtk4::accessible::Property::Label(i18n::tr(
+                "tooltip_ping_all_groups",
+            ))]);
         self.refresh_btn
             .set_tooltip_text(Some(i18n::tr("tooltip_refresh_proxies")));
+        self.refresh_btn
+            .update_property(&[gtk4::accessible::Property::Label(i18n::tr(
+                "tooltip_refresh_proxies",
+            ))]);
 
         let groups = self.groups_cache.borrow().clone();
         self.render_all_cards(&groups);

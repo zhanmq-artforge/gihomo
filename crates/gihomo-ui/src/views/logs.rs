@@ -28,6 +28,7 @@ pub struct LogsView {
     export_btn: Button,
     clear_btn: Button,
     service: AppService,
+    parent_window: Rc<RefCell<Option<gtk4::Window>>>,
     all_logs: Rc<RefCell<VecDeque<LogMessage>>>,
     auto_scroll_enabled: Rc<Cell<bool>>,
     search_filter: Rc<RefCell<String>>,
@@ -51,6 +52,9 @@ impl LogsView {
             .valign(gtk4::Align::Center)
             .css_classes(["flat"])
             .build();
+        auto_scroll_btn.update_property(&[gtk4::accessible::Property::Label(i18n::tr(
+            "tooltip_auto_scroll",
+        ))]);
 
         // Copy button
         let copy_btn = Button::builder()
@@ -59,6 +63,9 @@ impl LogsView {
             .valign(gtk4::Align::Center)
             .css_classes(["flat"])
             .build();
+        copy_btn.update_property(&[gtk4::accessible::Property::Label(i18n::tr(
+            "tooltip_copy_logs",
+        ))]);
 
         // Export button
         let export_btn = Button::builder()
@@ -67,6 +74,9 @@ impl LogsView {
             .valign(gtk4::Align::Center)
             .css_classes(["flat"])
             .build();
+        export_btn.update_property(&[gtk4::accessible::Property::Label(i18n::tr(
+            "tooltip_export_logs",
+        ))]);
 
         // Clear button
         let clear_btn = Button::builder()
@@ -75,6 +85,9 @@ impl LogsView {
             .valign(gtk4::Align::Center)
             .css_classes(["flat"])
             .build();
+        clear_btn.update_property(&[gtk4::accessible::Property::Label(i18n::tr(
+            "tooltip_clear_logs",
+        ))]);
 
         let toolbar_view = adw::ToolbarView::new();
         toolbar_view.add_top_bar(&header_bar);
@@ -197,6 +210,7 @@ impl LogsView {
             .child(&toolbar_view)
             .build();
 
+        let parent_window: Rc<RefCell<Option<gtk4::Window>>> = Rc::new(RefCell::new(None));
         let all_logs = Rc::new(RefCell::new(VecDeque::with_capacity(5000)));
         let auto_scroll_enabled = Rc::new(Cell::new(true));
         let search_filter = Rc::new(RefCell::new(String::new()));
@@ -214,6 +228,7 @@ impl LogsView {
             export_btn,
             clear_btn,
             service,
+            parent_window,
             all_logs,
             auto_scroll_enabled,
             search_filter,
@@ -225,6 +240,14 @@ impl LogsView {
         view.bind_signals();
         view.init_log_stream();
         view
+    }
+
+    pub fn set_parent_window(&self, window: gtk4::Window) {
+        *self.parent_window.borrow_mut() = Some(window);
+    }
+
+    pub fn focus_search(&self) {
+        self.search_entry.grab_focus();
     }
 
     fn bind_signals(&self) {
@@ -319,11 +342,12 @@ impl LogsView {
             });
         }
 
-        // Export logs to Downloads directory
+        // Export logs via FileDialog::save() + async write
         {
             let buffer = self.buffer.clone();
             let export_btn = self.export_btn.clone();
             let service = self.service.clone();
+            let parent_window = self.parent_window.clone();
             self.export_btn.connect_clicked(move |_| {
                 let (start, end) = buffer.bounds();
                 let text = buffer.text(&start, &end, false);
@@ -334,40 +358,88 @@ impl LogsView {
                     return;
                 }
 
-                let download_dir = dirs::download_dir()
-                    .or_else(|| dirs::home_dir().map(|h| h.join("Downloads")))
-                    .unwrap_or_else(std::env::temp_dir);
-
-                if !download_dir.exists() {
-                    let _ = std::fs::create_dir_all(&download_dir);
-                }
-
                 let timestamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
                 let filename = format!("gihomo-kernel-{}.log", timestamp);
-                let target_path = download_dir.join(&filename);
 
-                match std::fs::write(&target_path, text.as_bytes()) {
-                    Ok(_) => {
-                        let msg =
-                            i18n::tr("toast_export_logs_success").replace("{filename}", &filename);
-                        service.emit_event(gihomo_app::AppEvent::Notification(msg));
-                        export_btn.set_icon_name("object-select-symbolic");
-                        let btn_clone = export_btn.clone();
-                        glib::timeout_add_local_once(
-                            std::time::Duration::from_millis(1500),
-                            move || {
-                                btn_clone.set_icon_name("document-save-symbolic");
-                            },
-                        );
-                    }
-                    Err(err) => {
+                let mut dialog_builder = gtk4::FileDialog::builder()
+                    .title(i18n::tr("tooltip_export_logs"))
+                    .initial_name(&filename)
+                    .modal(true);
+                if let Some(download_dir) = dirs::download_dir().filter(|p| p.is_dir()) {
+                    dialog_builder =
+                        dialog_builder.initial_folder(&gio::File::for_path(&download_dir));
+                }
+                let dialog = dialog_builder.build();
+
+                let parent = parent_window.borrow().clone();
+                let export_btn = export_btn.clone();
+                let service = service.clone();
+                let bytes = text.as_bytes().to_vec();
+
+                dialog.save(parent.as_ref(), gio::Cancellable::NONE, move |res| {
+                    let file = match res {
+                        Ok(f) => f,
+                        Err(err)
+                            if err.matches(gtk4::DialogError::Dismissed)
+                                || err.matches(gtk4::DialogError::Cancelled) =>
+                        {
+                            return;
+                        }
+                        Err(err) => {
+                            service.emit_event(gihomo_app::AppEvent::ErrorOccurred(format!(
+                                "{}: {}",
+                                i18n::tr("toast_export_logs_failed"),
+                                err
+                            )));
+                            return;
+                        }
+                    };
+
+                    let Some(target_path) = file.path() else {
                         service.emit_event(gihomo_app::AppEvent::ErrorOccurred(format!(
                             "{}: {}",
                             i18n::tr("toast_export_logs_failed"),
-                            err
+                            crate::window::tr_bi(
+                                "所选目标不是本地文件路径",
+                                "Selected target is not a local file path",
+                            )
                         )));
-                    }
-                }
+                        return;
+                    };
+
+                    let display_name = target_path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or(&filename)
+                        .to_string();
+
+                    let export_btn = export_btn.clone();
+                    let service = service.clone();
+                    glib::MainContext::default().spawn_local(async move {
+                        match tokio::fs::write(&target_path, bytes).await {
+                            Ok(()) => {
+                                let msg = i18n::tr("toast_export_logs_success")
+                                    .replace("{filename}", &display_name);
+                                service.emit_event(gihomo_app::AppEvent::Notification(msg));
+                                export_btn.set_icon_name("object-select-symbolic");
+                                let btn_clone = export_btn.clone();
+                                glib::timeout_add_local_once(
+                                    std::time::Duration::from_millis(1500),
+                                    move || {
+                                        btn_clone.set_icon_name("document-save-symbolic");
+                                    },
+                                );
+                            }
+                            Err(err) => {
+                                service.emit_event(gihomo_app::AppEvent::ErrorOccurred(format!(
+                                    "{}: {}",
+                                    i18n::tr("toast_export_logs_failed"),
+                                    err
+                                )));
+                            }
+                        }
+                    });
+                });
             });
         }
 
@@ -513,12 +585,28 @@ impl LogsView {
             .set_placeholder_text(Some(i18n::tr("log_search_placeholder")));
         self.auto_scroll_btn
             .set_tooltip_text(Some(i18n::tr("tooltip_auto_scroll")));
+        self.auto_scroll_btn
+            .update_property(&[gtk4::accessible::Property::Label(i18n::tr(
+                "tooltip_auto_scroll",
+            ))]);
         self.copy_btn
             .set_tooltip_text(Some(i18n::tr("tooltip_copy_logs")));
+        self.copy_btn
+            .update_property(&[gtk4::accessible::Property::Label(i18n::tr(
+                "tooltip_copy_logs",
+            ))]);
         self.export_btn
             .set_tooltip_text(Some(i18n::tr("tooltip_export_logs")));
+        self.export_btn
+            .update_property(&[gtk4::accessible::Property::Label(i18n::tr(
+                "tooltip_export_logs",
+            ))]);
         self.clear_btn
             .set_tooltip_text(Some(i18n::tr("tooltip_clear_logs")));
+        self.clear_btn
+            .update_property(&[gtk4::accessible::Property::Label(i18n::tr(
+                "tooltip_clear_logs",
+            ))]);
 
         let selected = self.level_dropdown.selected();
         let levels = [

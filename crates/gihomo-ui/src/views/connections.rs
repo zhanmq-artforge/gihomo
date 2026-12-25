@@ -64,6 +64,9 @@ impl ConnectionsView {
             .valign(gtk4::Align::Center)
             .css_classes(["flat"])
             .build();
+        refresh_btn.update_property(&[gtk4::accessible::Property::Label(i18n::tr(
+            "tooltip_refresh_conn",
+        ))]);
 
         let close_all_btn = Button::builder()
             .icon_name("network-offline-symbolic")
@@ -72,6 +75,9 @@ impl ConnectionsView {
             .css_classes(["flat", "destructive-action"])
             .sensitive(false)
             .build();
+        close_all_btn.update_property(&[gtk4::accessible::Property::Label(i18n::tr(
+            "tooltip_close_all_conn",
+        ))]);
 
         let actions_box = gtk4::Box::new(Orientation::Horizontal, 4);
         actions_box.set_valign(gtk4::Align::Center);
@@ -155,6 +161,10 @@ impl ConnectionsView {
 
     pub fn set_parent_window(&self, window: gtk4::Window) {
         *self.parent_window.borrow_mut() = Some(window);
+    }
+
+    pub fn focus_search(&self) {
+        self.search_entry.grab_focus();
     }
 
     fn bind_signals(&self) {
@@ -440,6 +450,11 @@ impl ConnectionsView {
                 .css_classes(["flat", "destructive-action"])
                 .valign(gtk4::Align::Center)
                 .build();
+            close_btn.update_property(&[gtk4::accessible::Property::Label(&format!(
+                "{} {}",
+                i18n::tr("tooltip_close_single_conn"),
+                conn.metadata.destination()
+            ))]);
 
             {
                 let service = self.service.clone();
@@ -556,8 +571,16 @@ impl ConnectionsView {
             .set_placeholder_text(Some(i18n::tr("conn_search_placeholder")));
         self.refresh_btn
             .set_tooltip_text(Some(i18n::tr("tooltip_refresh_conn")));
+        self.refresh_btn
+            .update_property(&[gtk4::accessible::Property::Label(i18n::tr(
+                "tooltip_refresh_conn",
+            ))]);
         self.close_all_btn
             .set_tooltip_text(Some(i18n::tr("tooltip_close_all_conn")));
+        self.close_all_btn
+            .update_property(&[gtk4::accessible::Property::Label(i18n::tr(
+                "tooltip_close_all_conn",
+            ))]);
         self.load_more_btn.set_label(i18n::tr("btn_load_more_conn"));
         self.status_page.set_title(i18n::tr("conn_empty_title"));
         self.status_page

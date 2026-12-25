@@ -71,6 +71,9 @@ impl SubscriptionsView {
             .valign(gtk4::Align::Center)
             .css_classes(["flat"])
             .build();
+        update_all_btn.update_property(&[gtk4::accessible::Property::Label(i18n::tr(
+            "tooltip_update_all_subs",
+        ))]);
 
         top_bar.append(&add_btn);
         top_bar.append(&spacer);
@@ -164,6 +167,9 @@ impl SubscriptionsView {
 
                 update_all_btn.set_sensitive(false);
                 update_all_btn.set_tooltip_text(Some(i18n::tr("sub_refreshing")));
+                update_all_btn.update_property(&[gtk4::accessible::Property::Label(i18n::tr(
+                    "sub_refreshing",
+                ))]);
                 add_btn.set_sensitive(false);
                 list_box.set_sensitive(false);
                 bulk_spinner.set_visible(true);
@@ -204,6 +210,9 @@ impl SubscriptionsView {
                     bulk_spinner.stop();
                     bulk_spinner.set_visible(false);
                     update_all_btn.set_tooltip_text(Some(i18n::tr("tooltip_update_all_subs")));
+                    update_all_btn.update_property(&[gtk4::accessible::Property::Label(i18n::tr(
+                        "tooltip_update_all_subs",
+                    ))]);
                     update_all_btn.set_sensitive(list_box.first_child().is_some());
                     add_btn.set_sensitive(true);
                     list_box.set_sensitive(true);
@@ -258,6 +267,8 @@ impl SubscriptionsView {
             i18n::tr("tooltip_update_all_subs")
         };
         self.update_all_btn.set_tooltip_text(Some(tooltip));
+        self.update_all_btn
+            .update_property(&[gtk4::accessible::Property::Label(tooltip)]);
     }
 
     pub fn update_subscriptions(&self, subs: &[Subscription]) {
@@ -339,6 +350,11 @@ impl SubscriptionsView {
                     .valign(gtk4::Align::Center)
                     .css_classes(["flat"])
                     .build();
+                select_btn.update_property(&[gtk4::accessible::Property::Label(&format!(
+                    "{} {}",
+                    i18n::tr("btn_set_active"),
+                    sub.name
+                ))]);
 
                 let service = self.service.clone();
                 let sub_id = sub.id.clone();
@@ -376,6 +392,11 @@ impl SubscriptionsView {
                 .valign(gtk4::Align::Center)
                 .css_classes(["flat"])
                 .build();
+            refresh_btn.update_property(&[gtk4::accessible::Property::Label(&format!(
+                "{} {}",
+                i18n::tr("tooltip_refresh_sub"),
+                sub.name
+            ))]);
 
             {
                 let service = self.service.clone();
@@ -414,6 +435,11 @@ impl SubscriptionsView {
                 .valign(gtk4::Align::Center)
                 .css_classes(["flat"])
                 .build();
+            edit_btn.update_property(&[gtk4::accessible::Property::Label(&format!(
+                "{} {}",
+                i18n::tr("tooltip_edit_sub"),
+                sub.name
+            ))]);
             {
                 let service = self.service.clone();
                 let parent_window = self.parent_window.clone();
@@ -475,6 +501,9 @@ impl SubscriptionsView {
                     .valign(gtk4::Align::Center)
                     .css_classes(["flat"])
                     .build();
+                copy_btn.update_property(&[gtk4::accessible::Property::Label(i18n::tr(
+                    "tooltip_copy_address",
+                ))]);
 
                 let val_to_copy = source_val.clone();
                 let btn_clone = copy_btn.clone();
@@ -501,10 +530,11 @@ impl SubscriptionsView {
                 let used_str = SubscriptionUserInfo::format_bytes(info.upload + info.download);
                 let total_str = SubscriptionUserInfo::format_bytes(info.total);
                 let percentage = (info.usage_percentage() * 100.0) as u32;
+                let summary = format!("{} / {} ({}%)", used_str, total_str, percentage);
 
                 let traffic_row = adw::ActionRow::builder()
                     .title(i18n::tr("package_traffic_title"))
-                    .subtitle(format!("{} / {} ({}%)", used_str, total_str, percentage))
+                    .subtitle(&summary)
                     .title_lines(1)
                     .subtitle_lines(1)
                     .build();
@@ -514,6 +544,10 @@ impl SubscriptionsView {
                     .valign(gtk4::Align::Center)
                     .hexpand(true)
                     .build();
+                pbar.update_property(&[
+                    gtk4::accessible::Property::Label(i18n::tr("package_traffic_title")),
+                    gtk4::accessible::Property::Description(&summary),
+                ]);
                 traffic_row.add_suffix(&pbar);
                 expander.add_row(&traffic_row);
             }
@@ -536,6 +570,11 @@ fn build_delete_button(
         .valign(gtk4::Align::Center)
         .css_classes(["flat", "destructive-action"])
         .build();
+    button.update_property(&[gtk4::accessible::Property::Label(&format!(
+        "{} {}",
+        i18n::tr("tooltip_delete_sub"),
+        subscription.name
+    ))]);
     let subscription_id = subscription.id.clone();
     let subscription_name = subscription.name.clone();
 
