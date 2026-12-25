@@ -121,6 +121,9 @@ pub fn show_add_subscription_dialog(parent: &gtk4::Window, service: AppService) 
         .valign(gtk4::Align::Center)
         .css_classes(["flat"])
         .build();
+    paste_btn.update_property(&[gtk4::accessible::Property::Label(i18n::tr(
+        "btn_paste_clipboard",
+    ))]);
 
     paste_header_box.append(&status_badge);
     paste_header_box.append(&paste_btn);
@@ -175,9 +178,13 @@ pub fn show_add_subscription_dialog(parent: &gtk4::Window, service: AppService) 
 
     let pick_file_btn = Button::builder()
         .icon_name("document-open-symbolic")
+        .tooltip_text(i18n::tr("file_chooser_row"))
         .valign(gtk4::Align::Center)
         .css_classes(["flat"])
         .build();
+    pick_file_btn.update_property(&[gtk4::accessible::Property::Label(i18n::tr(
+        "file_chooser_row",
+    ))]);
     file_chooser_row.add_suffix(&pick_file_btn);
 
     local_group.add(&local_name_row);

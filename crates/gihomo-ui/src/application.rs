@@ -70,6 +70,23 @@ mod imp {
             self.parent_startup();
             let app = self.obj();
 
+            // Register application-level actions & standard GNOME keyboard accelerators
+            let quit_action = gio::SimpleAction::new("quit", None);
+            let app_weak = app.downgrade();
+            quit_action.connect_activate(move |_, _| {
+                if let Some(app) = app_weak.upgrade() {
+                    app.quit();
+                }
+            });
+            app.add_action(&quit_action);
+
+            app.set_accels_for_action("app.quit", &["<Primary>q"]);
+            app.set_accels_for_action("win.close", &["<Primary>w"]);
+            app.set_accels_for_action("win.preferences", &["<Primary>comma"]);
+            app.set_accels_for_action("win.shortcuts", &["<Primary>question"]);
+            app.set_accels_for_action("win.refresh", &["<Primary>r"]);
+            app.set_accels_for_action("win.search", &["<Primary>f"]);
+
             // Keep application process running in background even when windows are closed/hidden
             let guard = app.hold();
             *self.hold_guard.borrow_mut() = Some(guard);

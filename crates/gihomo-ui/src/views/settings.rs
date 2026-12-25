@@ -43,6 +43,7 @@ pub struct SettingsView {
     geosite_row: adw::ActionRow,
     update_geo_btn: Button,
     about_group: adw::PreferencesGroup,
+    about_row: adw::ActionRow,
     app_id_row: adw::ActionRow,
     version_row: adw::ActionRow,
     service: AppService,
@@ -230,9 +231,8 @@ impl SettingsView {
             .build();
 
         let mihomo_dir = service.mihomo_dir();
-        open_config_btn.connect_clicked(move |_| {
-            let uri = format!("file://{}", mihomo_dir.display());
-            let _ = gio::AppInfo::launch_default_for_uri(&uri, None::<&gio::AppLaunchContext>);
+        open_config_btn.connect_clicked(move |btn| {
+            launch_directory(btn, &mihomo_dir);
         });
 
         kernel_path_row.add_suffix(&open_config_btn);
@@ -250,6 +250,9 @@ impl SettingsView {
             .css_classes(["pill", "caption"])
             .valign(gtk4::Align::Center)
             .build();
+        tun_cap_badge.update_property(&[gtk4::accessible::Property::Description(tr(
+            "settings_tun_cap",
+        ))]);
 
         let btn_auth_tun = Button::builder()
             .label(tr("btn_authorize_tun"))
@@ -265,9 +268,8 @@ impl SettingsView {
             .build();
 
         let logs_dir = service.logs_dir();
-        open_logs_btn.connect_clicked(move |_| {
-            let uri = format!("file://{}", logs_dir.display());
-            let _ = gio::AppInfo::launch_default_for_uri(&uri, None::<&gio::AppLaunchContext>);
+        open_logs_btn.connect_clicked(move |btn| {
+            launch_directory(btn, &logs_dir);
         });
 
         // Wire TUN Auth Button
@@ -509,8 +511,19 @@ impl SettingsView {
             .subtitle_lines(1)
             .build();
 
+        let about_row = adw::ActionRow::builder()
+            .title(crate::window::tr_bi("关于 Gihomo", "About Gihomo"))
+            .activatable(true)
+            .title_lines(1)
+            .build();
+        about_row.add_suffix(&gtk4::Image::from_icon_name("go-next-symbolic"));
+        about_row.connect_activated(|row| {
+            crate::window::show_about_dialog(row);
+        });
+
         about_group.add(&app_id_row);
         about_group.add(&version_row);
+        about_group.add(&about_row);
 
         // Assemble
         content_box.append(&general_group);
@@ -571,6 +584,7 @@ impl SettingsView {
             geosite_row,
             update_geo_btn,
             about_group,
+            about_row,
             app_id_row,
             version_row,
             service,
@@ -633,6 +647,10 @@ impl SettingsView {
             .set_description(Some(tr("settings_kernel_desc")));
         self.kernel_path_row.set_title(tr("settings_kernel_path"));
         self.tun_cap_row.set_title(tr("settings_tun_cap"));
+        self.tun_cap_badge
+            .update_property(&[gtk4::accessible::Property::Description(tr(
+                "settings_tun_cap",
+            ))]);
         self.btn_auth_tun.set_label(tr("btn_authorize_tun"));
         self.open_config_btn.set_label(tr("btn_open_config_dir"));
 
@@ -690,6 +708,8 @@ impl SettingsView {
         self.update_geo_status();
 
         self.about_group.set_title(tr("settings_about"));
+        self.about_row
+            .set_title(crate::window::tr_bi("关于 Gihomo", "About Gihomo"));
         self.app_id_row.set_title(tr("settings_app_id"));
         self.version_row.set_title(tr("settings_version"));
     }
@@ -710,6 +730,19 @@ impl SettingsView {
             }
         });
     }
+}
+
+fn launch_directory(parent_widget: &impl IsA<gtk4::Widget>, dir: &std::path::Path) {
+    let parent_win = parent_widget
+        .root()
+        .and_then(|r| r.downcast::<gtk4::Window>().ok());
+    let file = gio::File::for_path(dir);
+    let launcher = gtk4::FileLauncher::new(Some(&file));
+    launcher.launch(parent_win.as_ref(), gio::Cancellable::NONE, |res| {
+        if let Err(err) = res {
+            tracing::warn!("Failed to launch directory: {}", err);
+        }
+    });
 }
 
 fn format_geo_info(info: &gihomo_core::GeoDatabaseInfo) -> String {

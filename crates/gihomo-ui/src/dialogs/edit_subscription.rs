@@ -89,9 +89,13 @@ pub fn show_edit_subscription_dialog(
                 .build();
             let browse_button = Button::builder()
                 .icon_name("document-open-symbolic")
+                .tooltip_text(i18n::tr("file_chooser_row"))
                 .valign(gtk4::Align::Center)
                 .css_classes(["flat"])
                 .build();
+            browse_button.update_property(&[gtk4::accessible::Property::Label(i18n::tr(
+                "file_chooser_row",
+            ))]);
             file_row.add_suffix(&browse_button);
             group.add(&file_row);
             *selected_path.borrow_mut() = Some(path);

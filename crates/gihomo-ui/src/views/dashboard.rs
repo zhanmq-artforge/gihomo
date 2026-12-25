@@ -96,6 +96,9 @@ impl DashboardView {
             .css_classes(["pill", "caption", "dim-label"])
             .valign(gtk4::Align::Center)
             .build();
+        kernel_badge.update_property(&[gtk4::accessible::Property::Description(i18n::tr(
+            "kernel_status_title",
+        ))]);
 
         let kernel_spinner = gtk4::Spinner::builder()
             .valign(gtk4::Align::Center)
@@ -108,6 +111,9 @@ impl DashboardView {
             .valign(gtk4::Align::Center)
             .css_classes(["flat"])
             .build();
+        btn_start_kernel.update_property(&[gtk4::accessible::Property::Label(i18n::tr(
+            "btn_start_kernel_tooltip",
+        ))]);
 
         let btn_restart_kernel = Button::builder()
             .icon_name("view-refresh-symbolic")
@@ -115,6 +121,9 @@ impl DashboardView {
             .valign(gtk4::Align::Center)
             .css_classes(["flat"])
             .build();
+        btn_restart_kernel.update_property(&[gtk4::accessible::Property::Label(i18n::tr(
+            "btn_restart_kernel_tooltip",
+        ))]);
 
         let btn_stop_kernel = Button::builder()
             .icon_name("media-playback-stop-symbolic")
@@ -122,6 +131,9 @@ impl DashboardView {
             .valign(gtk4::Align::Center)
             .css_classes(["flat"])
             .build();
+        btn_stop_kernel.update_property(&[gtk4::accessible::Property::Label(i18n::tr(
+            "btn_stop_kernel_tooltip",
+        ))]);
 
         let kernel_actions_box = gtk4::Box::new(Orientation::Horizontal, 4);
         kernel_actions_box.set_valign(gtk4::Align::Center);
@@ -162,10 +174,16 @@ impl DashboardView {
             .label("0.00 KB/s")
             .css_classes(["title-3"])
             .build();
+        upload_speed_label.update_relation(&[gtk4::accessible::Relation::LabelledBy(&[
+            up_title.upcast_ref()
+        ])]);
         let upload_total_label = Label::builder()
             .label(format!("{}0 B", i18n::tr("total_prefix")))
             .css_classes(["caption", "dim-label"])
             .build();
+        upload_total_label.update_relation(&[gtk4::accessible::Relation::LabelledBy(&[
+            up_title.upcast_ref()
+        ])]);
         up_box.append(&up_title);
         up_box.append(&upload_speed_label);
         up_box.append(&upload_total_label);
@@ -181,10 +199,16 @@ impl DashboardView {
             .label("0.00 KB/s")
             .css_classes(["title-3"])
             .build();
+        download_speed_label.update_relation(&[gtk4::accessible::Relation::LabelledBy(&[
+            down_title.upcast_ref(),
+        ])]);
         let download_total_label = Label::builder()
             .label(format!("{}0 B", i18n::tr("total_prefix")))
             .css_classes(["caption", "dim-label"])
             .build();
+        download_total_label.update_relation(&[gtk4::accessible::Relation::LabelledBy(&[
+            down_title.upcast_ref(),
+        ])]);
         down_box.append(&down_title);
         down_box.append(&download_speed_label);
         down_box.append(&download_total_label);
@@ -219,6 +243,9 @@ impl DashboardView {
             .css_classes(["flat", "circular"])
             .sensitive(false)
             .build();
+        btn_refresh_sub.update_property(&[gtk4::accessible::Property::Label(i18n::tr(
+            "tooltip_refresh_sub",
+        ))]);
 
         let sub_dropdown = gtk4::DropDown::builder()
             .valign(gtk4::Align::Center)
@@ -240,6 +267,9 @@ impl DashboardView {
             .valign(gtk4::Align::Center)
             .hexpand(true)
             .build();
+        package_pbar.update_property(&[gtk4::accessible::Property::Label(i18n::tr(
+            "package_traffic_title",
+        ))]);
         package_traffic_row.add_suffix(&package_pbar);
 
         active_sub_group.add(&active_sub_row);
@@ -494,10 +524,26 @@ impl DashboardView {
         self.kernel_row.set_title(i18n::tr("kernel_status_title"));
         self.btn_start_kernel
             .set_tooltip_text(Some(i18n::tr("btn_start_kernel_tooltip")));
+        self.btn_start_kernel
+            .update_property(&[gtk4::accessible::Property::Label(i18n::tr(
+                "btn_start_kernel_tooltip",
+            ))]);
         self.btn_restart_kernel
             .set_tooltip_text(Some(i18n::tr("btn_restart_kernel_tooltip")));
+        self.btn_restart_kernel
+            .update_property(&[gtk4::accessible::Property::Label(i18n::tr(
+                "btn_restart_kernel_tooltip",
+            ))]);
         self.btn_stop_kernel
             .set_tooltip_text(Some(i18n::tr("btn_stop_kernel_tooltip")));
+        self.btn_stop_kernel
+            .update_property(&[gtk4::accessible::Property::Label(i18n::tr(
+                "btn_stop_kernel_tooltip",
+            ))]);
+        self.kernel_badge
+            .update_property(&[gtk4::accessible::Property::Description(i18n::tr(
+                "kernel_status_title",
+            ))]);
 
         self.stats_group.set_title(i18n::tr("traffic_title"));
         self.stats_group.set_description(None);
@@ -514,8 +560,16 @@ impl DashboardView {
         self.active_sub_row.set_title(i18n::tr("active_sub_row"));
         self.btn_refresh_sub
             .set_tooltip_text(Some(i18n::tr("tooltip_refresh_sub")));
+        self.btn_refresh_sub
+            .update_property(&[gtk4::accessible::Property::Label(i18n::tr(
+                "tooltip_refresh_sub",
+            ))]);
         self.package_traffic_row
             .set_title(i18n::tr("package_traffic_title"));
+        self.package_pbar
+            .update_property(&[gtk4::accessible::Property::Label(i18n::tr(
+                "package_traffic_title",
+            ))]);
 
         if self.subs_cache.borrow().is_empty() {
             let empty_list = gtk4::StringList::new(&[i18n::tr("no_available_sub")]);
@@ -672,10 +726,12 @@ impl DashboardView {
                 let used_str = SubscriptionUserInfo::format_bytes(info.upload + info.download);
                 let total_str = SubscriptionUserInfo::format_bytes(info.total);
                 let percentage = (info.usage_percentage() * 100.0) as u32;
+                let summary = format!("{} / {} ({}%)", used_str, total_str, percentage);
 
-                self.package_traffic_row
-                    .set_subtitle(&format!("{} / {} ({}%)", used_str, total_str, percentage));
+                self.package_traffic_row.set_subtitle(&summary);
                 self.package_pbar.set_fraction(info.usage_percentage());
+                self.package_pbar
+                    .update_property(&[gtk4::accessible::Property::Description(&summary)]);
             } else {
                 self.package_traffic_row.set_visible(false);
             }

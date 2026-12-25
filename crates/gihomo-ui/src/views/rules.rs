@@ -88,6 +88,9 @@ impl RulesView {
             .valign(gtk4::Align::Center)
             .css_classes(["flat"])
             .build();
+        refresh_btn.update_property(&[gtk4::accessible::Property::Label(i18n::tr(
+            "rules_refresh_tooltip",
+        ))]);
         top_bar.append(&refresh_btn);
 
         // Providers Group
@@ -641,6 +644,16 @@ impl RulesView {
         }
     }
 
+    pub fn focus_search(&self) {
+        self.search_entry.grab_focus();
+    }
+
+    pub fn trigger_refresh(&self) {
+        if self.refresh_btn.is_sensitive() {
+            self.refresh_btn.emit_clicked();
+        }
+    }
+
     pub fn update_ui_text(&self) {
         self.page.set_title(i18n::tr("tab_rules"));
         self.status_page.set_title(i18n::tr("empty_rules_title"));
@@ -650,6 +663,10 @@ impl RulesView {
             .set_placeholder_text(Some(i18n::tr("rules_search_placeholder")));
         self.refresh_btn
             .set_tooltip_text(Some(i18n::tr("rules_refresh_tooltip")));
+        self.refresh_btn
+            .update_property(&[gtk4::accessible::Property::Label(i18n::tr(
+                "rules_refresh_tooltip",
+            ))]);
         self.providers_group
             .set_title(i18n::tr("rules_providers_title"));
         self.providers_group
