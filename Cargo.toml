@@ -11,6 +11,7 @@ members = [
 [workspace.package]
 version = "1.3.3"
 edition = "2021"
+rust-version = "1.80"
 authors = ["zhanmq <zhanmq.china@gmail.com>"]
 license = "GPL-3.0-or-later"
 repository = "https://github.com/zhanmq-artforge/gihomo"
@@ -60,6 +61,7 @@ libc = "0.2"
 name = "gihomo"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 description = "Modern native GTK4 + Libadwaita management client for Mihomo"
@@ -95,6 +97,8 @@ assets = [
     ["data/icons/hicolor/scalable/apps/art.artforge.Gihomo-red.svg", "usr/share/icons/hicolor/scalable/apps/art.artforge.Gihomo-red.svg", "644"],
     ["data/art.artforge.Gihomo.gschema.xml", "usr/share/glib-2.0/schemas/art.artforge.Gihomo.gschema.xml", "644"],
     ["data/art.artforge.Gihomo.metainfo.xml.in", "usr/share/metainfo/art.artforge.Gihomo.metainfo.xml", "644"],
+    ["data/gihomo-tun-helper", "usr/lib/gihomo/gihomo-tun-helper", "755"],
+    ["data/art.artforge.Gihomo.policy", "usr/share/polkit-1/actions/art.artforge.Gihomo.policy", "644"],
     ["data/art.artforge.Gihomo.rules", "usr/share/polkit-1/rules.d/art.artforge.Gihomo.rules", "644"],
 ]
 
@@ -102,6 +106,7 @@ assets = [
 assets = [
     { source = "target/release/gihomo", dest = "/usr/bin/gihomo", mode = "755" },
     { source = "assets/mihomo", dest = "/usr/lib/gihomo/bin/mihomo", mode = "755" },
+    { source = "data/gihomo-tun-helper", dest = "/usr/lib/gihomo/gihomo-tun-helper", mode = "755" },
     { source = "data/art.artforge.Gihomo.desktop.in", dest = "/usr/share/applications/art.artforge.Gihomo.desktop", mode = "644" },
     { source = "data/icons/hicolor/scalable/apps/art.artforge.Gihomo.svg", dest = "/usr/share/icons/hicolor/scalable/apps/art.artforge.Gihomo.svg", mode = "644" },
     { source = "data/icons/hicolor/scalable/apps/art.artforge.Gihomo-blue.svg", dest = "/usr/share/icons/hicolor/scalable/apps/art.artforge.Gihomo-blue.svg", mode = "644" },
@@ -110,6 +115,7 @@ assets = [
     { source = "data/icons/hicolor/scalable/apps/art.artforge.Gihomo-red.svg", dest = "/usr/share/icons/hicolor/scalable/apps/art.artforge.Gihomo-red.svg", mode = "644" },
     { source = "data/art.artforge.Gihomo.gschema.xml", dest = "/usr/share/glib-2.0/schemas/art.artforge.Gihomo.gschema.xml", mode = "644" },
     { source = "data/art.artforge.Gihomo.metainfo.xml.in", dest = "/usr/share/metainfo/art.artforge.Gihomo.metainfo.xml", mode = "644" },
+    { source = "data/art.artforge.Gihomo.policy", dest = "/usr/share/polkit-1/actions/art.artforge.Gihomo.policy", mode = "644" },
     { source = "data/art.artforge.Gihomo.rules", dest = "/usr/share/polkit-1/rules.d/art.artforge.Gihomo.rules", mode = "644" },
 ]
 post_install_script = """

@@ -78,7 +78,13 @@ cp "data/${APP_ID}.metainfo.xml.in" \
    "${DEB_DIR}/usr/share/metainfo/${APP_ID}.metainfo.xml"
 chmod 644 "${DEB_DIR}/usr/share/metainfo/${APP_ID}.metainfo.xml"
 
-# Polkit rules for TUN mode & systemd-resolved
+# Polkit policy, helper, and rules for TUN mode & systemd-resolved
+cp "data/gihomo-tun-helper" "${DEB_DIR}/usr/lib/gihomo/gihomo-tun-helper"
+chmod 755 "${DEB_DIR}/usr/lib/gihomo/gihomo-tun-helper"
+mkdir -p "${DEB_DIR}/usr/share/polkit-1/actions"
+cp "data/${APP_ID}.policy" \
+   "${DEB_DIR}/usr/share/polkit-1/actions/${APP_ID}.policy"
+chmod 644 "${DEB_DIR}/usr/share/polkit-1/actions/${APP_ID}.policy"
 mkdir -p "${DEB_DIR}/usr/share/polkit-1/rules.d"
 cp "data/${APP_ID}.rules" \
    "${DEB_DIR}/usr/share/polkit-1/rules.d/${APP_ID}.rules"

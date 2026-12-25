@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>Gihomo</vendor>
+  <vendor_url>https://github.com/zhanmq-artforge/gihomo</vendor_url>
+
+  <action id="art.artforge.Gihomo.setcap">
+    <description>Grant TUN network capabilities to Mihomo kernel</description>
+    <description xml:lang="zh_CN">授予 Mihomo 内核 TUN 网络权限</description>
+    <message>Authentication is required to grant CAP_NET_ADMIN and CAP_NET_BIND_SERVICE to the Mihomo kernel for TUN mode.</message>
+    <message xml:lang="zh_CN">需要管理员授权以为 Mihomo 内核授予 TUN 模式所需的 CAP_NET_ADMIN 与 CAP_NET_BIND_SERVICE 权限。</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/gihomo/gihomo-tun-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.allow_gui">false</annotate>
+  </action>
+</policyconfig>

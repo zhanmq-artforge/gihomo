@@ -1,0 +1,55 @@
+#!/bin/sh
+set -eu
+
+# Restricted Polkit helper invoked via pkexec to grant TUN capabilities
+# solely to a validated Mihomo kernel binary.
+
+if [ "$#" -ne 1 ]; then
+    echo "Usage: gihomo-tun-helper <path-to-mihomo>" >&2
+    exit 2
+fi
+
+RAW_PATH="$1"
+
+case "$RAW_PATH" in
+    /*) ;;
+    *)
+        echo "Refusing non-absolute path" >&2
+        exit 2
+        ;;
+esac
+
+if ! TARGET="$(readlink -f -- "$RAW_PATH")"; then
+    echo "Failed to resolve target path" >&2
+    exit 2
+fi
+
+if [ ! -f "$TARGET" ]; then
+    echo "Target is not a regular file: $TARGET" >&2
+    exit 2
+fi
+
+BASENAME="$(basename -- "$TARGET")"
+if [ "$BASENAME" != "mihomo" ]; then
+    echo "Refusing to set capabilities on non-mihomo binary: $BASENAME" >&2
+    exit 2
+fi
+
+SETCAP=""
+for candidate in /usr/sbin/setcap /sbin/setcap /usr/bin/setcap; do
+    if [ -x "$candidate" ]; then
+        SETCAP="$candidate"
+        break
+    fi
+done
+
+if [ -z "$SETCAP" ]; then
+    SETCAP="$(command -v setcap || true)"
+fi
+
+if [ -z "$SETCAP" ] || [ ! -x "$SETCAP" ]; then
+    echo "setcap utility not found" >&2
+    exit 127
+fi
+
+exec "$SETCAP" cap_net_admin,cap_net_bind_service=+ep -- "$TARGET"

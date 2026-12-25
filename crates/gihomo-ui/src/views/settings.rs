@@ -281,8 +281,11 @@ impl SettingsView {
                 let badge = badge_clone.clone();
                 let btn = btn_clone.clone();
 
+                btn_clone.set_sensitive(false);
                 glib::MainContext::default().spawn_local(async move {
-                    let _ = service.request_tun_permissions().await;
+                    if let Err(err) = service.request_tun_permissions().await {
+                        service.emit_event(gihomo_app::AppEvent::ErrorOccurred(err.to_string()));
+                    }
                     let cap_ok = service.check_tun_capabilities().await;
                     if cap_ok {
                         badge.set_label(tr("settings_tun_cap_granted"));
@@ -293,6 +296,7 @@ impl SettingsView {
                         badge.set_css_classes(&["pill", "caption", "error"]);
                         btn.set_visible(true);
                     }
+                    btn.set_sensitive(true);
                 });
             });
         }

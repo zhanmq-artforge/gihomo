@@ -37,7 +37,7 @@ tun:
 
 dns:
   enable: true
-  listen: 0.0.0.0:1053
+  listen: 127.0.0.1:1053
   ipv6: false
   enhanced-mode: fake-ip
   fake-ip-range: 198.18.0.1/16
@@ -292,6 +292,19 @@ rules:
         assert!(
             config.contains("external-controller: 127.0.0.1:9090"),
             "Controller must be bound to 127.0.0.1"
+        );
+    }
+
+    #[test]
+    fn test_generated_dns_is_local_only() {
+        let config = generate_base_config(7890, 9090, "secret", false);
+        assert!(
+            config.contains("listen: 127.0.0.1:1053"),
+            "DNS listener must be bound to 127.0.0.1"
+        );
+        assert!(
+            !config.contains("listen: 0.0.0.0:1053"),
+            "DNS listener must not bind to all interfaces"
         );
     }
 

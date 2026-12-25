@@ -450,38 +450,15 @@ impl StorageManager {
             return Vec::new();
         }
 
-        use tokio::io::{AsyncReadExt, AsyncSeekExt, SeekFrom};
-        let Ok(mut file) = fs::File::open(&p).await else {
-            return Vec::new();
-        };
-
-        let Ok(meta) = file.metadata().await else {
-            return Vec::new();
-        };
-
-        let file_len = meta.len();
-        if file_len == 0 {
-            return Vec::new();
-        }
-
         // Only read at most the last 256KB to maintain O(1) heap allocation even on large files
         const MAX_CHUNK_BYTES: u64 = 256 * 1024;
-        let seek_pos = file_len.saturating_sub(MAX_CHUNK_BYTES);
-        if file.seek(SeekFrom::Start(seek_pos)).await.is_err() {
+        let Ok(lines) = read_tail_lines(&p, max_lines, MAX_CHUNK_BYTES).await else {
             return Vec::new();
-        }
+        };
 
-        let mut buffer = Vec::with_capacity((file_len - seek_pos) as usize);
-        if file.read_to_end(&mut buffer).await.is_err() {
-            return Vec::new();
-        }
-
-        let content = String::from_utf8_lossy(&buffer);
-        let lines: Vec<&str> = content.lines().collect();
-        let start = lines.len().saturating_sub(max_lines);
-        lines[start..]
-            .iter()
-            .map(|&line| {
+        lines
+            .into_iter()
+            .map(|line| {
                 let lower = line.to_lowercase();
                 let level = if lower.contains("error") || lower.contains("fatal") {
                     "error"
@@ -494,11 +471,41 @@ impl StorageManager {
                 };
                 gihomo_core::LogMessage {
                     level: level.to_string(),
-                    payload: line.to_string(),
+                    payload: line,
                 }
             })
             .collect()
     }
+}
+
+/// Reads at most the last `max_lines` lines from the final `max_chunk_bytes` of `path`.
+pub(crate) async fn read_tail_lines(
+    path: &Path,
+    max_lines: usize,
+    max_chunk_bytes: u64,
+) -> std::io::Result<Vec<String>> {
+    use tokio::io::{AsyncReadExt, AsyncSeekExt, SeekFrom};
+
+    if max_lines == 0 {
+        return Ok(Vec::new());
+    }
+
+    let mut file = fs::File::open(path).await?;
+    let file_len = file.metadata().await?.len();
+    if file_len == 0 {
+        return Ok(Vec::new());
+    }
+
+    let seek_pos = file_len.saturating_sub(max_chunk_bytes);
+    file.seek(SeekFrom::Start(seek_pos)).await?;
+
+    let mut buffer = Vec::with_capacity((file_len - seek_pos) as usize);
+    file.read_to_end(&mut buffer).await?;
+
+    let content = String::from_utf8_lossy(&buffer);
+    let lines: Vec<&str> = content.lines().collect();
+    let start = lines.len().saturating_sub(max_lines);
+    Ok(lines[start..].iter().map(|s| (*s).to_string()).collect())
 }
 
 #[cfg(test)]
