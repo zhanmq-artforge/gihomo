@@ -9,6 +9,30 @@
 
 ---
 
+## [1.4.0] - 2026-12-25
+
+### 安全加固与内核生命周期
+* **TUN 特权辅助程序加固 ([#11](https://github.com/zhanmq-artforge/gihomo/issues/11), [#21](https://github.com/zhanmq-artforge/gihomo/pull/21))**：以直传 argv 的 `pkexec` + `gihomo-tun-helper` 替代 shell 字符串拼接，并收敛 Polkit 动作与规则至最小权限。
+* **内核监督与日志读取保护 ([#12](https://github.com/zhanmq-artforge/gihomo/issues/12), [#21](https://github.com/zhanmq-artforge/gihomo/pull/21))**：新增基于管道 EOF 的 `--supervise-kernel` 监督模式与 `pid:starttime` 进程身份校验，并采用有界末尾寻道读取日志。
+* **本地 DNS 监听收敛 ([#13](https://github.com/zhanmq-artforge/gihomo/issues/13), [#21](https://github.com/zhanmq-artforge/gihomo/pull/21))**：将内嵌 Mihomo DNS 监听器绑定限制为 `127.0.0.1:1053`。
+
+### 桌面集成、系统代理与托盘
+* **事件驱动系统代理 ([#13](https://github.com/zhanmq-artforge/gihomo/issues/13), [#22](https://github.com/zhanmq-artforge/gihomo/pull/22))**：改为基于 `glib::MainLoop` 的事件驱动 GNOME 系统代理同步，支持退出时还原快照与 `ignore-hosts` 合并。
+* **SNI 系统托盘健壮性 ([#15](https://github.com/zhanmq-artforge/gihomo/issues/15), [#22](https://github.com/zhanmq-artforge/gihomo/pull/22))**：增加 `StatusNotifierWatcher` D-Bus 监听、无托盘环境下的优雅退出兜底、错误图标修复以及基于可执行文件路径的图标解析。
+
+### 配置架构、日志级别与国际化
+* **原子写入与配置单一事实源 ([#14](https://github.com/zhanmq-artforge/gihomo/issues/14), [#24](https://github.com/zhanmq-artforge/gihomo/pull/24), [#26](https://github.com/zhanmq-artforge/gihomo/pull/26))**：在存储、控制密钥（`0o600`）、`config.json` 与自启动文件中统一使用同目录临时文件 + `sync_all` + `rename` 原子写入；将 `gschema.xml` 精确收敛为窗口几何状态并在关闭/隐藏/unmap 时持久化；HTTP `USER_AGENT` 版本改为引用 `env!("CARGO_PKG_VERSION")`。
+* **可配置端口与自定义内核路径 ([#14](https://github.com/zhanmq-artforge/gihomo/issues/14), [#24](https://github.com/zhanmq-artforge/gihomo/pull/24), [#26](https://github.com/zhanmq-artforge/gihomo/pull/26))**：新增 `mixed-port` 与 `controller-port` 的 `AdwSpinRow` 编辑与应用（含冲突校验与内核重启），并支持浏览/重置自定义 Mihomo 二进制路径及刷新 TUN 权限状态。
+* **Release 默认日志级别与锁收敛 ([#18](https://github.com/zhanmq-artforge/gihomo/issues/18), [#24](https://github.com/zhanmq-artforge/gihomo/pull/24))**：release 构建默认日志级别收敛为 `info`（依赖为 `warn`，仍遵循 `RUST_LOG`）；在所有 `i18n.rs` setter 中缩小 `I18N` 写锁持有范围，同时完整保留零重启中英即时热切换能力。
+
+### GNOME HIG 与无障碍
+* **Libadwaita / GNOME HIG ([#16](https://github.com/zhanmq-artforge/gihomo/issues/16), [#25](https://github.com/zhanmq-artforge/gihomo/pull/25))**：新增 `AdwAboutDialog`、侧栏 `HeaderBar` 主菜单（`F10`）、全局 `GAction` 与 `GtkShortcutsWindow`（`Ctrl+Q`、`Ctrl+W`、`Ctrl+,`、`Ctrl+F`、`Ctrl+R`、`Ctrl+?`），以 `gtk4::FileLauncher` 替换 `launch_default_for_uri`，并将日志导出改为异步 `gtk4::FileDialog::save()`。
+* **GTK4 无障碍语义 ([#17](https://github.com/zhanmq-artforge/gihomo/issues/17), [#25](https://github.com/zhanmq-artforge/gihomo/pull/25))**：为所有纯图标按钮补齐随语言同步的 `accessible::Property::Label`，为状态徽章、流量读数与进度条添加 `LabelledBy`/`Description`，并为侧栏分隔线设置 `AccessibleRole::Separator`。
+
+### 打包、元数据与 CI
+* **打包与桌面元数据规范化 ([#19](https://github.com/zhanmq-artforge/gihomo/issues/19), [#21](https://github.com/zhanmq-artforge/gihomo/pull/21), [#23](https://github.com/zhanmq-artforge/gihomo/pull/23))**：MSRV 提升至 `1.80`，补齐 RPM `%caps` 与 `%post` 钩子、Arch `gihomo.install`、带 `zh_CN`/`Keywords`/`StartMinimized` 动作的 `.desktop.in`、AppStream `<branding>`/`<recommends>`/`<requires>`，以及基于 `glib::KeyFile` 与原子写入的自启动管理。
+* **CI 质量门禁与 Flatpak 清单 ([#20](https://github.com/zhanmq-artforge/gihomo/issues/20), [#23](https://github.com/zhanmq-artforge/gihomo/pull/23))**：新增严格 `shellcheck`、`scripts/check-metadata.sh`（版本、MSRV 与 Polkit XML 一致性校验）、`--strict --pedantic` AppStream 校验以及说明沙箱与 TUN 边界的 GNOME 47 Flatpak 清单。
+
 ## [1.3.3] - 2026-11-10
 
 ### 🪵 内核日志生命周期管理与滚动清理

@@ -1,5 +1,5 @@
 Name:           gihomo
-Version:        1.3.3
+Version:        1.4.0
 Release:        1%{?dist}
 Summary:        Modern native GTK4 + Libadwaita management client for Mihomo
 
@@ -73,6 +73,18 @@ gtk-update-icon-cache %{_datadir}/icons/hicolor &>/dev/null || :
 %{_datadir}/polkit-1/rules.d/art.artforge.Gihomo.rules
 
 %changelog
+* Fri Dec 25 2026 zhanmq <zhanmq.china@gmail.com> - 1.4.0-1
+- Hardened TUN helper with direct argv pkexec invocation and narrowed Polkit policy/rules (#11)
+- Added pipe-EOF kernel supervisor with pid:starttime validation and bounded tail-seek log reading (#12)
+- Bound DNS to 127.0.0.1:1053 and switched GNOME system proxy sync to event-driven glib::MainLoop (#13)
+- Added atomic writes, GSettings window geometry persistence, editable ports, and custom kernel path (#14)
+- Hardened StatusNotifierItem tray presence detection and graceful quit fallback (#15)
+- Added AdwAboutDialog, primary menu, GActions, GtkShortcutsWindow, FileLauncher, and async FileDialog::save (#16)
+- Added GTK4 accessibility labels, relations, descriptions, and separator role (#17)
+- Converged release default log level to info and shrunk I18N write-lock scope (#18)
+- Bumped MSRV to 1.80, fixed RPM caps, Arch install hooks, desktop/metainfo metadata, and KeyFile autostart (#19)
+- Added strict shellcheck, metadata checks, pedantic AppStream CI validation, and Flatpak manifest (#20)
+
 * Tue Nov 10 2026 zhanmq <zhanmq.china@gmail.com> - 1.3.3-1
 - Added configurable time-based kernel log retention (2h, 1d, 3d, 7d, unlimited) with automated rolling cleanup
 - Implemented 50MB active log rotation, bounded 256KB tail-seek log loading, and in-situ log clearing
