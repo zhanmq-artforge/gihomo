@@ -9,6 +9,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.4.0] - 2026-12-25
+
+### Security & Kernel Lifecycle
+* **Privileged TUN Helper Hardening ([#11](https://github.com/zhanmq-artforge/gihomo/issues/11), [#21](https://github.com/zhanmq-artforge/gihomo/pull/21))**: Replaced shell-interpolated `pkexec` calls with direct argv invocation of `gihomo-tun-helper` and narrowed Polkit actions/rules to minimal privileges.
+* **Kernel Process Supervision ([#12](https://github.com/zhanmq-artforge/gihomo/issues/12), [#21](https://github.com/zhanmq-artforge/gihomo/pull/21))**: Added `--supervise-kernel` pipe-EOF supervisor with `pid:starttime` identity validation and bounded tail-seek log reading.
+* **Local DNS Hardening ([#13](https://github.com/zhanmq-artforge/gihomo/issues/13), [#21](https://github.com/zhanmq-artforge/gihomo/pull/21))**: Bound embedded Mihomo DNS listener to `127.0.0.1:1053` instead of wildcard interfaces.
+
+### Desktop Integration, System Proxy & Tray
+* **Event-Driven System Proxy ([#13](https://github.com/zhanmq-artforge/gihomo/issues/13), [#22](https://github.com/zhanmq-artforge/gihomo/pull/22))**: Switched GNOME system proxy synchronization to event-driven `glib::MainLoop` handling with prior-state snapshot restore and `ignore-hosts` merging.
+* **Hardened StatusNotifierItem Tray ([#15](https://github.com/zhanmq-artforge/gihomo/issues/15), [#22](https://github.com/zhanmq-artforge/gihomo/pull/22))**: Added `StatusNotifierWatcher` D-Bus presence watching, graceful quit fallback when no tray is available, error-icon fix, and exe-relative icon path resolution.
+
+### Configuration Architecture, Logging & i18n
+* **Atomic Writes & SSOT Config ([#14](https://github.com/zhanmq-artforge/gihomo/issues/14), [#24](https://github.com/zhanmq-artforge/gihomo/pull/24), [#26](https://github.com/zhanmq-artforge/gihomo/pull/26))**: Added same-directory temp + `sync_all` + `rename` atomic writes across storage, controller secret (`0o600`), `config.json`, and autostart files; aligned `gschema.xml` strictly to window geometry (`window-width`, `window-height`, `is-maximized`) and wired persistence on hide/unmap/close; derived HTTP `USER_AGENT` version from `env!("CARGO_PKG_VERSION")`.
+* **Editable Ports & Custom Kernel Path ([#14](https://github.com/zhanmq-artforge/gihomo/issues/14), [#24](https://github.com/zhanmq-artforge/gihomo/pull/24), [#26](https://github.com/zhanmq-artforge/gihomo/pull/26))**: Added configurable `mixed-port` and `controller-port` `AdwSpinRow` controls with conflict validation and live kernel restart, plus custom Mihomo binary Browse/Reset controls with TUN capability refresh.
+* **Release Log Level & Lock Contention ([#18](https://github.com/zhanmq-artforge/gihomo/issues/18), [#24](https://github.com/zhanmq-artforge/gihomo/pull/24))**: Converged release default log level to `info` (`warn` for dependencies) while keeping `debug` in debug builds and honoring `RUST_LOG`; shrunk `I18N` write-lock scope across all setters while retaining zero-restart instant bilingual hot-switching.
+
+### GNOME HIG & Accessibility
+* **Libadwaita / GNOME HIG ([#16](https://github.com/zhanmq-artforge/gihomo/issues/16), [#25](https://github.com/zhanmq-artforge/gihomo/pull/25))**: Added `AdwAboutDialog`, sidebar `HeaderBar` primary menu (`F10`), global `GAction`s with `GtkShortcutsWindow` (`Ctrl+Q`, `Ctrl+W`, `Ctrl+,`, `Ctrl+F`, `Ctrl+R`, `Ctrl+?`), `gtk4::FileLauncher` replacing `launch_default_for_uri`, and async `gtk4::FileDialog::save()` for log exports.
+* **GTK4 Accessibility ([#17](https://github.com/zhanmq-artforge/gihomo/issues/17), [#25](https://github.com/zhanmq-artforge/gihomo/pull/25))**: Added localized `accessible::Property::Label` across icon-only buttons, `Relation::LabelledBy` / `Property::Description` on status badges, traffic counters, and progress bars, and `AccessibleRole::Separator` on sidebar dividers.
+
+### Packaging, Metadata & CI
+* **Packaging & Desktop Metadata ([#19](https://github.com/zhanmq-artforge/gihomo/issues/19), [#21](https://github.com/zhanmq-artforge/gihomo/pull/21), [#23](https://github.com/zhanmq-artforge/gihomo/pull/23))**: Raised MSRV to `1.80`, added RPM `%caps` and `%post` scriptlets, Arch `gihomo.install`, localized `.desktop.in` with `Keywords` and `StartMinimized` action, AppStream `<branding>`/`<recommends>`/`<requires>`, and `glib::KeyFile`-based atomic autostart handling.
+* **CI Quality Gate & Flatpak ([#20](https://github.com/zhanmq-artforge/gihomo/issues/20), [#23](https://github.com/zhanmq-artforge/gihomo/pull/23))**: Added strict `shellcheck`, `scripts/check-metadata.sh` (version, MSRV, and Polkit XML checks), `--strict --pedantic` AppStream validation, and a GNOME 47 Flatpak manifest documenting the sandbox vs TUN boundary.
+
 ## [1.3.3] - 2026-11-10
 
 ### 🪵 Kernel Log Retention & Automated Rolling Cleanup
