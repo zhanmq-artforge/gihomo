@@ -298,8 +298,24 @@ where
 pub struct KernelManager;
 
 impl KernelManager {
-    /// Search for the Mihomo kernel executable in predefined directories and PATH
-    pub fn find_kernel_binary(storage: &StorageManager) -> Option<PathBuf> {
+    /// Search for the Mihomo kernel executable, preferring `custom_kernel_path` if provided and present.
+    pub fn find_kernel_binary(
+        storage: &StorageManager,
+        custom_kernel_path: Option<&Path>,
+    ) -> Option<PathBuf> {
+        if let Some(custom) = custom_kernel_path {
+            if !custom.as_os_str().is_empty() {
+                if custom.is_file() {
+                    debug!("Using custom Mihomo kernel at {:?}", custom);
+                    return Some(custom.to_path_buf());
+                }
+                warn!(
+                    "Configured custom Mihomo kernel path {:?} not found; falling back to default search paths",
+                    custom
+                );
+            }
+        }
+
         let candidates = [
             PathBuf::from("/usr/lib/gihomo/bin/mihomo"),
             PathBuf::from("/usr/lib/gihomo/mihomo"),
@@ -426,8 +442,9 @@ impl KernelManager {
         storage: &StorageManager,
         controller_port: u16,
         secret: &str,
+        custom_kernel_path: Option<&Path>,
     ) -> Result<KernelStatus, InfraError> {
-        let kernel_bin = Self::find_kernel_binary(storage);
+        let kernel_bin = Self::find_kernel_binary(storage, custom_kernel_path);
         if kernel_bin.is_none() {
             return Ok(KernelStatus::NotFound);
         }
@@ -457,14 +474,17 @@ impl KernelManager {
     /// Launch the native Mihomo kernel process
     pub async fn start(
         storage: &StorageManager,
+        mixed_port: u16,
         controller_port: u16,
         secret: &str,
+        custom_kernel_path: Option<&Path>,
     ) -> Result<(), InfraError> {
-        let kernel_bin = Self::find_kernel_binary(storage).ok_or_else(|| {
-            InfraError::Kernel(
-                "未找到 Mihomo 内核文件，请将其放置于 bin 目录或安装到系统".to_string(),
-            )
-        })?;
+        let kernel_bin =
+            Self::find_kernel_binary(storage, custom_kernel_path).ok_or_else(|| {
+                InfraError::Kernel(
+                    "未找到 Mihomo 内核文件，请将其放置于 bin 目录或安装到系统".to_string(),
+                )
+            })?;
 
         if Self::is_running_via_api(controller_port, secret).await {
             info!("Mihomo kernel is already running");
@@ -475,17 +495,21 @@ impl KernelManager {
 
         // Ensure active config exists and always enforce local-only controller access.
         let config_path = storage.active_config_path();
-        let current_config = if config_path.exists() {
-            fs::read_to_string(&config_path).await?
+        let existing_config = if config_path.exists() {
+            Some(fs::read_to_string(&config_path).await?)
         } else {
             warn!(
                 "Active config does not exist at {:?}, generating base config",
                 config_path
             );
-            gihomo_core::generate_base_config(7890, controller_port, secret, false)
+            None
         };
-        let secured_config =
-            gihomo_core::secure_controller_config(&current_config, controller_port, secret)?;
+        let secured_config = build_active_config_yaml(
+            existing_config.as_deref(),
+            mixed_port,
+            controller_port,
+            secret,
+        )?;
         storage.write_active_config(&secured_config).await?;
 
         // Prepare log redirection
@@ -615,13 +639,22 @@ impl KernelManager {
     /// Restart the kernel
     pub async fn restart(
         storage: &StorageManager,
+        mixed_port: u16,
         controller_port: u16,
         secret: &str,
+        custom_kernel_path: Option<&Path>,
     ) -> Result<(), InfraError> {
         info!("Restarting Mihomo kernel");
         let _ = Self::stop(storage).await;
         tokio::time::sleep(Duration::from_millis(300)).await;
-        Self::start(storage, controller_port, secret).await
+        Self::start(
+            storage,
+            mixed_port,
+            controller_port,
+            secret,
+            custom_kernel_path,
+        )
+        .await
     }
 
     async fn tail_log_file(log_path: &Path, lines: usize) -> String {
@@ -630,6 +663,23 @@ impl KernelManager {
             Err(_) => "无法读取日志".to_string(),
         }
     }
+}
+
+fn build_active_config_yaml(
+    existing_config: Option<&str>,
+    mixed_port: u16,
+    controller_port: u16,
+    secret: &str,
+) -> Result<String, InfraError> {
+    let base = match existing_config {
+        Some(content) => content.to_string(),
+        None => gihomo_core::generate_base_config(mixed_port, controller_port, secret, false),
+    };
+    Ok(gihomo_core::secure_controller_config(
+        &base,
+        controller_port,
+        secret,
+    )?)
 }
 
 #[cfg(test)]
@@ -738,5 +788,32 @@ mod tests {
     fn test_verify_managed_process_rejects_current_test_process() {
         assert!(!verify_managed_process(0, None));
         assert!(!verify_managed_process(std::process::id(), None));
+    }
+
+    #[test]
+    fn test_find_kernel_binary_prefers_custom_path() {
+        let dir = std::env::temp_dir().join(format!("gihomo-kernel-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("temp dir should be created");
+        let custom_bin = dir.join("custom-mihomo");
+        std::fs::write(&custom_bin, b"stub").expect("custom kernel stub should be written");
+
+        let storage = StorageManager::new();
+        let found = KernelManager::find_kernel_binary(&storage, Some(&custom_bin));
+        assert_eq!(found, Some(custom_bin));
+
+        let missing = dir.join("does-not-exist");
+        let fallback = KernelManager::find_kernel_binary(&storage, Some(&missing));
+        assert_ne!(fallback, Some(missing));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_build_active_config_yaml_uses_configured_ports() {
+        let yaml = build_active_config_yaml(None, 17890, 19090, "topsecret")
+            .expect("base config generation should succeed");
+        assert!(yaml.contains("mixed-port: 17890"));
+        assert!(yaml.contains("127.0.0.1:19090"));
+        assert!(yaml.contains("topsecret"));
     }
 }

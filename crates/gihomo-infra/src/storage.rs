@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use reqwest::header::{HeaderMap, HeaderValue, IF_NONE_MATCH, USER_AGENT};
 use tokio::fs;
+use tokio::io::AsyncWriteExt;
 use tracing::info;
 
 use gihomo_core::{parse_user_info_header, Subscription, SubscriptionUserInfo};
@@ -14,6 +15,48 @@ use gihomo_core::{parse_user_info_header, Subscription, SubscriptionUserInfo};
 use crate::error::InfraError;
 
 pub const APP_ID: &str = "art.artforge.Gihomo";
+
+/// Atomically writes `data` to `path` via a unique same-directory temp file,
+/// `sync_all`, and `rename`, optionally setting unix file permissions before rename.
+pub async fn atomic_write(path: &Path, data: &[u8], mode: Option<u32>) -> Result<(), InfraError> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent).await?;
+
+    let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
+    let tmp_path = parent.join(format!(".{file_name}.{}.tmp", uuid::Uuid::new_v4()));
+
+    let write_result = async {
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        if let Some(m) = mode {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(m);
+        }
+        let mut file = fs::OpenOptions::from(opts).open(&tmp_path).await?;
+        #[cfg(unix)]
+        if let Some(m) = mode {
+            file.set_permissions(std::fs::Permissions::from_mode(m))
+                .await?;
+        }
+        file.write_all(data).await?;
+        file.sync_all().await?;
+        drop(file);
+        fs::rename(&tmp_path, path).await?;
+        Ok::<(), std::io::Error>(())
+    }
+    .await;
+
+    if let Err(err) = write_result {
+        let _ = fs::remove_file(&tmp_path).await;
+        return Err(err.into());
+    }
+
+    Ok(())
+}
 
 #[derive(Clone, Debug)]
 pub struct StorageManager {
@@ -167,9 +210,7 @@ impl StorageManager {
         }
 
         let bytes = resp.bytes().await?;
-        let tmp_path = dest_path.with_extension("tmp");
-        fs::write(&tmp_path, bytes).await?;
-        fs::rename(&tmp_path, dest_path).await?;
+        atomic_write(dest_path, &bytes, None).await?;
         info!("Successfully saved downloaded file to {:?}", dest_path);
         Ok(())
     }
@@ -199,9 +240,7 @@ impl StorageManager {
         }
 
         let secret = uuid::Uuid::new_v4().to_string();
-        fs::write(&path, &secret).await?;
-        #[cfg(unix)]
-        fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).await?;
+        atomic_write(&path, secret.as_bytes(), Some(0o600)).await?;
         Ok(secret)
     }
 
@@ -218,7 +257,7 @@ impl StorageManager {
     pub async fn save_subscriptions(&self, subs: &[Subscription]) -> Result<(), InfraError> {
         let path = self.subscriptions_json_path();
         let data = serde_json::to_vec_pretty(subs)?;
-        fs::write(path, data).await?;
+        atomic_write(&path, &data, None).await?;
         Ok(())
     }
 
@@ -228,7 +267,7 @@ impl StorageManager {
         content: &str,
     ) -> Result<PathBuf, InfraError> {
         let file_path = self.subscriptions_dir().join(format!("{}.yaml", id));
-        fs::write(&file_path, content).await?;
+        atomic_write(&file_path, content.as_bytes(), None).await?;
         Ok(file_path)
     }
 
@@ -252,7 +291,7 @@ impl StorageManager {
 
     pub async fn write_active_config(&self, yaml_content: &str) -> Result<PathBuf, InfraError> {
         let path = self.active_config_path();
-        fs::write(&path, yaml_content).await?;
+        atomic_write(&path, yaml_content.as_bytes(), None).await?;
         info!("Saved active synthesized config to {:?}", path);
         Ok(path)
     }
@@ -266,9 +305,7 @@ impl StorageManager {
         let mut headers = HeaderMap::new();
         headers.insert(
             USER_AGENT,
-            HeaderValue::from_static(
-                "Elephant Network/v2.1.0 ClashMeta; Clash.Meta; mihomo; art.artforge.Gihomo/1.3.3",
-            ),
+            HeaderValue::from_static(subscription_user_agent()),
         );
 
         if let Some(tag) = etag {
@@ -478,6 +515,13 @@ impl StorageManager {
     }
 }
 
+const fn subscription_user_agent() -> &'static str {
+    concat!(
+        "Elephant Network/v2.1.0 ClashMeta; Clash.Meta; mihomo; art.artforge.Gihomo/",
+        env!("CARGO_PKG_VERSION")
+    )
+}
+
 /// Reads at most the last `max_lines` lines from the final `max_chunk_bytes` of `path`.
 pub(crate) async fn read_tail_lines(
     path: &Path,
@@ -512,6 +556,58 @@ pub(crate) async fn read_tail_lines(
 mod tests {
     use super::*;
 
+    #[test]
+    fn subscription_user_agent_matches_pkg_version() {
+        let ua = subscription_user_agent();
+        assert!(ua.ends_with(&format!(
+            "art.artforge.Gihomo/{}",
+            env!("CARGO_PKG_VERSION")
+        )));
+    }
+
+    #[tokio::test]
+    async fn atomic_write_replaces_file_and_sets_permissions() {
+        let base_dir =
+            std::env::temp_dir().join(format!("gihomo-atomic-test-{}", uuid::Uuid::new_v4()));
+        let target = base_dir.join("nested").join("config.yaml");
+
+        atomic_write(&target, b"first: 1\n", Some(0o600))
+            .await
+            .expect("initial atomic write should succeed");
+        atomic_write(&target, b"second: 2\n", Some(0o600))
+            .await
+            .expect("overwrite atomic write should succeed");
+
+        let content = fs::read_to_string(&target)
+            .await
+            .expect("target should be readable");
+        assert_eq!(content, "second: 2\n");
+
+        #[cfg(unix)]
+        {
+            let mode = std::fs::metadata(&target)
+                .expect("target metadata should exist")
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+
+        // Ensure no leftover .tmp files remain in the directory.
+        let mut entries = fs::read_dir(target.parent().unwrap())
+            .await
+            .expect("parent dir should be readable");
+        let mut files = Vec::new();
+        while let Some(entry) = entries.next_entry().await.expect("entry read") {
+            files.push(entry.file_name().to_string_lossy().to_string());
+        }
+        assert_eq!(files, vec!["config.yaml".to_string()]);
+
+        fs::remove_dir_all(base_dir)
+            .await
+            .expect("test dir should be removed");
+    }
+
     #[tokio::test]
     async fn controller_secret_is_stable_and_private() {
         let base_dir =
@@ -544,6 +640,51 @@ mod tests {
                 & 0o777;
             assert_eq!(mode, 0o600);
         }
+
+        fs::remove_dir_all(base_dir)
+            .await
+            .expect("test storage should be removed");
+    }
+
+    #[tokio::test]
+    async fn save_subscriptions_and_active_config_round_trip() {
+        let base_dir =
+            std::env::temp_dir().join(format!("gihomo-sub-test-{}", uuid::Uuid::new_v4()));
+        let storage = StorageManager {
+            base_dir: base_dir.clone(),
+        };
+        storage
+            .init_environment()
+            .await
+            .expect("storage directories should initialize");
+
+        let subs = vec![Subscription::new_url(
+            "Test".to_string(),
+            "https://example.com/sub.yaml".to_string(),
+        )];
+        storage
+            .save_subscriptions(&subs)
+            .await
+            .expect("save_subscriptions should succeed");
+        let loaded = storage
+            .load_subscriptions()
+            .await
+            .expect("load_subscriptions should succeed");
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].name, "Test");
+
+        let yaml = "mixed-port: 7891\n";
+        let path = storage
+            .write_active_config(yaml)
+            .await
+            .expect("write_active_config should succeed");
+        assert_eq!(fs::read_to_string(path).await.unwrap(), yaml);
+
+        let sub_path = storage
+            .save_subscription_content(&subs[0].id, "proxies: []\n")
+            .await
+            .expect("save_subscription_content should succeed");
+        assert_eq!(fs::read_to_string(sub_path).await.unwrap(), "proxies: []\n");
 
         fs::remove_dir_all(base_dir)
             .await
