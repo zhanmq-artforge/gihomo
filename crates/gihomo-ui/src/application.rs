@@ -74,11 +74,15 @@ mod imp {
             let guard = app.hold();
             *self.hold_guard.borrow_mut() = Some(guard);
 
-            // Register local icon search path
+            // Monitor real SNI tray host availability on session D-Bus
+            crate::tray::start_sni_watcher_monitor();
+
+            // Register executable-relative icon search paths for dev/portable installs
             if let Some(display) = gdk4::Display::default() {
                 let icon_theme = gtk4::IconTheme::for_display(&display);
-                icon_theme.add_search_path("data/icons");
-                icon_theme.add_search_path("data/icons/hicolor/scalable/apps");
+                for path in crate::tray::resolve_icon_search_paths() {
+                    icon_theme.add_search_path(path);
+                }
             }
 
             // Launch background tasks if service has already been set
