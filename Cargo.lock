@@ -610,7 +610,6 @@ dependencies = [
  "serde_json",
  "serde_yaml",
  "thiserror 2.0.21",
- "tracing",
  "url",
  "uuid",
 ]
